@@ -4,8 +4,12 @@ strategy("Gold 24h Sessions MTF Zones + FVG Reader V12.0 Lucid", overlay=true, i
 // V12.0 LUCID (Dec 13 2026). NOT BACKTESTED YET: every number below the V12 line is a design value to test,
 //   not a result. Group 16 "V11.0r Parity Mode" turns every V12 change off, so V11.0r and V12 can be A/B tested
 //   on the same chart (validation/lucid_mc.py compare A.csv B.csv).
-//   Fixes and protective changes (ON by default):
-//   1) Profit-lock ladder: the V11 break-even (2.0R) never fired on 2R targets, because the target fills at 2R first.
+//   Dec 13 test vs Parity (Oct 19-Dec 11): V12 defaults +$1,801 / DD $709 vs Parity +$8,508 / DD $446.
+//   The ladder closed 9 shared trades early (8 would have hit the 2R target): -$1,831 directly, and the smaller
+//   equity then triggered the V11 drawdown guard and 1-micro sizing, which skipped or shrank later winners.
+//   The ladder is now OFF by default. The guard and red-day rule are still ON: test them with the ladder off.
+//   Fixes and protective changes (ON by default unless noted):
+//   1) Profit-lock ladder (now OFF): the V11 break-even (2.0R) never fired on 2R targets, because the target fills at 2R first.
 //      Ladder: at 1.25R lock +0.2R, at 1.6R lock +0.8R, at 2.2R lock +1.5R (sweeps and HTF-draw targets only).
 //      No partial fills, so every exit is still one full CLOSEPOSITION and the Tradovate bracket stays the backstop.
 //   2) Account-anchored gates: in Lucid mode the "% risk" size only acts as a hidden max-stop filter
@@ -422,7 +426,7 @@ noWestLongs = input.bool(false, "No Longs 3:00 AM - 5:00 PM New York (gold tends
 gV12 = "16 - V12.0: Parity, Core Fixes, Exits"
 v12Parity = input.bool(false, "V11.0r Parity Mode (turns EVERY V12 change off: use it for A/B tests)", group=gV12, display=display.none)
 v12Anchor = input.bool(true, "Anchor % Risk Gate, Daily Loss % And Drawdown Guard To The Account After Account Start", group=gV12, display=display.none)
-ladOn = input.bool(true, "Profit-Lock Ladder (replaces the 2R break-even that never fires on 2R targets)", group=gV12, display=display.none)
+ladOn = input.bool(false, "Profit-Lock Ladder (OFF: cost $1,831 on 9 trades, Oct 19-Dec 11 vs Parity)", group=gV12, display=display.none)
 lad1R = input.float(1.25, "Ladder Step 1: When The Trade Reaches (R)", minval=0.25, step=0.05, group=gV12, display=display.none)
 lad1Lock = input.float(0.20, "Ladder Step 1: Lock (R)", minval=0, step=0.05, group=gV12, display=display.none)
 lad2R = input.float(1.60, "Ladder Step 2: When The Trade Reaches (R) (0 = off)", minval=0, step=0.05, group=gV12, display=display.none)

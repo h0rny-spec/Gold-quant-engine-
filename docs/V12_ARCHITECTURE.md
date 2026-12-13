@@ -296,7 +296,7 @@ rule are on; everything that adds trades is off. Turn on a module only after it 
 | 13 | DLL / buffer / floor buffer | $600 / $50 / $250 | |
 | 16 | Parity Mode | off | |
 | 16 | Anchor gates to the account | on | |
-| 16 | Profit-lock ladder | on: 1.25→0.20, 1.60→0.80, 2.20→1.50 | Keep only if section 6.3 step 2 passes |
+| 16 | Profit-lock ladder | **off** | Failed step 2 on Dec 13: vs Parity (Oct 19–Dec 11) it cut 9 shared trades by $1,831, 8 of which reached 2R, and the smaller equity then triggered the V11 drawdown guard and 1-micro sizing. |
 | 16 | Time-decay exit | off | |
 | 11 | Mixed signals | Skip (V11.0r) | Until `wfo` says otherwise |
 | 17 | Regime engine | on (routes modules only); block core in Chop off | |
