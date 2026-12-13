@@ -1,0 +1,2651 @@
+//@version=6
+strategy("Gold 24h Sessions MTF Zones + FVG Reader V12.0 Lucid", overlay=true, initial_capital=25000, currency=currency.USD, default_qty_type=strategy.fixed, pyramiding=0, commission_type=strategy.commission.cash_per_contract, commission_value=1.0, slippage=2, process_orders_on_close=true, calc_on_order_fills=false, margin_long=5, margin_short=5, max_labels_count=500, max_lines_count=500, max_boxes_count=500)
+
+// V12.0 LUCID (Dec 13 2026). NOT BACKTESTED YET: every number below the V12 line is a design value to test,
+//   not a result. Group 16 "V11.0r Parity Mode" turns every V12 change off, so V11.0r and V12 can be A/B tested
+//   on the same chart (validation/lucid_mc.py compare A.csv B.csv).
+//   Fixes and protective changes (ON by default):
+//   1) Profit-lock ladder: the V11 break-even (2.0R) never fired on 2R targets, because the target fills at 2R first.
+//      Ladder: at 1.25R lock +0.2R, at 1.6R lock +0.8R, at 2.2R lock +1.5R (sweeps and HTF-draw targets only).
+//      No partial fills, so every exit is still one full CLOSEPOSITION and the Tradovate bracket stays the backstop.
+//   2) Account-anchored gates: in Lucid mode the "% risk" size only acts as a hidden max-stop filter
+//      (0.75% x session multiplier of equity), and V11 measured it, the daily loss % and the drawdown guard on the
+//      backtest's whole equity history. The chart and the alert copy start their history on different bars, so they
+//      could disagree. After Account Start these now use the account's own balance and peak.
+//   3) Green-Day Guard: once the day's closed profit reaches $150, at least 50% of the day's best closed profit is
+//      locked: the next trade is sized so a full stop still leaves the day at or above the lock (0 micros = done).
+//   4) Red-day protocol: after a losing trade leaves the day red, the next trade must be A-grade (sweep, 2+ engines,
+//      zone-backed fade, or trend regime with HTF bias). Size is not cut by default: see group 21 notes.
+//   5) Diagnostics: entry comments carry risk $ and regime for the Monte Carlo script, LB trades are counted on the
+//      right side, green-day and 4-of-5-week statistics in the Lucid box, regime and guard in the status box.
+//   New entry modules (OFF by default until each passes docs/V12_ARCHITECTURE.md section 6):
+//   A) VWAP band mean reversion in the Balanced regime (session VWAP +/- SD bands, RSI exhaustion, 1m delta).
+//   B) NY opening range: breakout with displacement, or failed breakout back into the range.
+//   C) London breakout+: Asian-range compression vs 20-day ADR, optional 5m close confirmation, failed-break exit.
+//   Optional (OFF): time-decay exit, open-profit day lock, regime block of V11 engines in Chop, Lucid session
+//   multipliers, fractional-Kelly sizing of the room, mixed-signal Allow/Boost.
+// V11.0r update Dec 12 2026: Min Confirmation Body 0.05 ATR (was 0.10) and Target 2R (was 3R).
+//   Oct 18-Dec 11 test: +$8,508, max DD $446, 61 trades, 64% win, PF 3.61 (vs +$7,098, $468, 53, 60%, 3.51).
+//   Confirmed Dec 13 (each change alone, Nov 21-Dec 11 hold-out): 0.05/3R +$7,142 | 0.10/2R +$8,178 | 0.05/1.75R +$5,765 |
+//   0.05/2.25R +$8,394. 2R is on a plateau (2-2.25R); never set the target below 2R. Trading rules unchanged.
+// V11.0r LUCID (reliability build, Dec 11 2026; trading rules of V11.0 unchanged unless noted):
+//   1) Status note at 9:20 AM and 4:30 PM ET: a plain-text alert showing what TradingView's ALERT copy of the strategy
+//      sees (position, trades today, P&L today and since Account Start, best day, loss streak, paused, passed, room).
+//      Compare it with the chart's Lucid table: if they differ, delete and recreate the alert while the chart is flat.
+//   2) Skipped-signal note: when a signal appears in a trading window but no trade is taken, a plain-text alert names why.
+//   3) Optional switch to retire VWAP reclaim entries. Kept ON by default: the Dec 11 test showed +$7,098 / $468 max DD
+//      with VWAP vs +$6,585 / $733 without it.
+//   4) News blackout: FOMC days no entries 13:30-15:00 and flat by 13:50; CPI, jobs report and PCE/GDP days no entries
+//      08:15-09:00 and flat by 08:20. Dates are inputs (official Fed, BLS and BEA calendars as of Dec 10, 2026).
+//   5) Sync inputs (group 13): restart the Lucid tracker from the real account's profit, highest end-of-day profit,
+//      best day and days done, so trades the chart counted but the account never got don't fool the sizing,
+//      floor pause, target trimming or pass check.
+//   6) Optional London breakout of the Asian range (OFF by default, 1 micro, untested on MGC): range 20:00-01:00 ET,
+//      stop orders 2 ticks beyond it from 01:00 to 08:00, stop at the far side (max 0.6% of price), target 2.5R,
+//      breakeven at 1.5R, out by 13:55. Plain-text notes reach CrossTrade as "not a command": harmless.
+// V11.0 LUCID, 50% CONSISTENCY BUILD: defaults set for a 25K Flex bought with the 50% consistency option
+//   (best day may be up to half of total profit): Eval Consistency 50, Daily Profit Cap $620 (just under $625,
+//   so commissions can never push a day past half of the $1,250 target). Tested Dec 6: a sprint started Nov 1
+//   sized 4, 3, then 1 micro and passed on day 5 ($1,286, best day 48%), then stopped trading.
+// V11.0 LUCID (1-week sprint, trading rules unchanged):
+//   1) Account Start date (group 13): the Lucid tracker (floor, room, peak, best day, payouts) resets there, so live sizing,
+//      the $250 floor pause and the pass check follow the real account instead of the backtest's equity history.
+//   2) Eval sprint, first 5 trading days: each trade risks 30% of the room above the trailing floor (1-4 micros, sized by
+//      its own stop). The sprint ends for good once the account is $400 below its peak; V10.9 sizing then takes over.
+//      Grossman & Zhou (1993): with a floor tied to the running peak, optimal exposure is proportional to the cushion.
+//   3) Aim only for what is left to pass (target trimmed to the $ still needed), size shrinks so a trimmed target stays at
+//      least 1:1 instead of skipping the trade, and the bot stops once the eval is passed.
+//   Monte Carlo (30,000 evals, V10.8 trade data, per-micro scaling): pass within 5 trading days 41% vs 26%, within 10 days
+//   72% vs 59%, fail 0.55% vs 0.38%; with wins 20-30% smaller: 31% vs 15-18% within 5 days, fail 0.9-1.8% vs 0.8-1.2%.
+// V10.9 LUCID (safety build, trading rules unchanged):
+//   1) Eval sizing: 2 micros normally, 1 micro while the account is below its start or $300+ under its peak.
+//      Monte Carlo (20,000 evals): fail risk ~0.4-1.8% vs ~3-7% at a fixed 2; backtest drawdown ~$330 vs $528, PnL ~7% lower.
+//   2) CrossTrade -> Tradovate alert messages are written by the script. Alert: "Order fills and alert() function calls",
+//      Message box = {{strategy.order.alert_message}} only. Every entry clears the contract first (FLATPLACE) and carries a
+//      stop + target held at Tradovate, so a missed alert can't leave a trade unprotected. Every exit is a full CLOSEPOSITION
+//      (Tradovate liquidate: closes and cancels that contract's working orders), so an exit can never open a new position.
+//      Safety close alerts fire 10 and 20 minutes after the daily flatten (and after the holiday close).
+//   Partial profit (group 11, off) is not supported with these alerts: a partial fill would close the whole live position.
+// V10.8 LUCID: Lucid daily loss limit ($600, soft, applies in eval and funded). A trade only opens if a full stop-out keeps the
+//   day above -$550 ($50 buffer); size shrinks to fit. If Lucid force-closed a trade instead, TradingView would think it was
+//   still open and its later exit order could open a new position through the copy trader.
+// V10.7 LUCID: eval consistency set to 40% (best day max 40% of profit) and the eval daily cap to $500, so the best day
+//   can never block a pass at the $1,250 target ($500 / $1,250 = 40%). Trading settings unchanged from V10.6.
+// V10.6 LUCID: tested defaults (Funded test Oct 11-Dec 4: +$15,542 vs +$11,907, same $1,268 drawdown, profit factor 3.55 vs 2.86):
+//   flatten at 16:15 instead of 15:45 (Lucid deadline 16:45), sweep target = HTF draw on liquidity when it is further than 1:#,
+//   trailing stop starts at 3R instead of 1.5R (trades were being choked before reaching target).
+// V10.5 LUCID: funded size now stays between 2 and 4 micros (15% of room). A 25K Flex pays at most $1,000 per payout after
+//   5 days of $100+, so in the Oct 11-Dec 4 test every size withdrew the same $3,000; growing to 10 micros only raised the
+//   drawdown ($2,562) as gold turned choppy in late November. Replay of the funded trades: 2-4 micros = about +$11.5K,
+//   drawdown about $964, profit factor about 3.0, same payouts. Evaluation phase unchanged (fixed 2 MGC).
+// V10.4 LUCID (research + Monte Carlo build):
+//   - Stop for the day after 2 losses in a row (on). Dec 3 was 3 straight losses (-$634); in 4,000 simulated evals this rule
+//     cut the eval fail rate from 15% to 3.5% at the same size.
+//   - Funded phase sizes each trade at a % of the cushion above the floor (on, 15%, max 10 micros). Payouts drain the cushion,
+//     so fixed size after a payout is the main way funded accounts blow up. Evaluation phase still trades fixed 2 MGC.
+//   - Floor now locks at start + $100 once the EOD balance passes start + $1,100, or after the first payout (Lucid rule).
+//   - Funded backtests simulate payouts (50% of profit, max $1,000, after 5 days of $100+) so sizing follows the real room.
+//   - Test switches (off): no longs 3:00 AM-5:00 PM NY (gold drifts down in Western hours: Blose et al. 2018), Pullback signal on/off.
+// V10.3 LUCID: tested defaults (MGC1! 5m, Oct 11-Dec 2: +$7,180, max DD $520, PF 3.57, 53 trades; neighbours tested, all similar):
+//   NY entries start 9:30 (9:30-10:00 entries: 7 trades +$2,004), sweep target 3.5R, trailing distance 3.0 ATR.
+// V10.2 LUCID: holiday early-close guard (on): Lucid force-closes before CME early closes, which would leave TradingView
+//   and the account out of sync (the Nov 27 Thanksgiving trade was held over the weekend in the backtest). On listed dates:
+//   no new entries from 11:00 NY, everything closed at 12:30 NY. New test switch (off): sweep engine also hunts the
+//   NY PM kill zone 13:30-15:00 (ICT PM session / 2-3pm Silver Bullet).
+// V10.1 LUCID: tested defaults baked in (MGC1! 5m, Oct 11-Dec 2: +$6,114, max DD $646, PF 3.12, 57 trades):
+//   trend/draw timeframe Daily, min room to draw 2.0R, Classic ADX 14, Asia ADX 17, wait 1 bar after a loss,
+//   break-even at 2.0R locking +0.3R (1.5R and 2.5R gave nearly the same result), eval daily profit cap $600.
+// V10.0 LUCID: 2 MGC from the start, and an eval-only daily profit cap ($625 = half the target) so the 50% consistency
+//   rule never delays the pass (replay of 34 start dates: median pass 12 days vs 18, 0 fails). Turn the cap off when funded.
+// V9.9 LUCID: from the MGC trade list: no VWAP entries 7pm-midnight (11 trades, -$341/contract), NY entries end 15:00
+//   (3pm trades lost on both spot and futures), drop back to 1 contract when $300 below the equity peak,
+//   floor tracker assumes the floor keeps trailing (0 = never locks).
+// V9.8 LUCID: for the Lucid 25K Flex on MGC1! (COMEX micro gold, 10 oz). Sizes in whole contracts (1, then 2 after +$500),
+//   $1 per contract per side commission, 2 ticks slippage, EOD trailing $1,000 floor tracker, 50% consistency tracker, buffer stop near the floor.
+// V9.7: no Zone entries 7pm-midnight NY (V9.6 list: 22 trades, +$11, 54% win). Exposure default 300.
+// V9.6: no Pullback entries in the Asia session (V9.5 list: 11 trades, -$138, 45% win; Pullback in NY made +$255).
+// V9.5: FTMO 2-Step $10K mode: $10K balance, 250% exposure, FTMO tracker box (target, max-loss floor, daily loss) and hard safety stops.
+// V9.4: risk 0.75% per trade + drawdown guard (risk halves while equity is more than 1% below its peak).
+// V9.3: chart shows BUY NOW / SELL NOW with the trade's SL and TP drawn; VWAP hidden in Clean Chart; status box shows the sweep kill zones.
+// V9.2: from the V9.1 trade list (117 trades): break-even now locks +0.3R instead of ~0 (26 trades reached ~1.3R then closed at break-even),
+//   and no entries on Sunday evening (week open: 8 trades, -$348, 37% win).
+// V9.1: Clean Chart mode (only signals, live SL/TP, VWAP, next HTF targets and the status box), partial profit at 1R,
+//   option to skip mixed signals. Sweep engine loosened (displacement 0.5 ATR, room 1.5R).
+// V9.0: V8.2 unchanged + new "Sweep" engine (section 09 inputs, section 13b logic):
+//   session high/low sweep -> 5m BOS -> 5m POI (FVG / EQ / breaker / OB) -> 1m confirmation (IFVG / 79% / BOS), read from 1m data inside each 5m bar.
+//   Order-flow filters: HTF 4H structure bias, room to the HTF draw on liquidity, 1m volume delta. Optional same filters for the V8.2 signals (off by default).
+// V8.2: V8.1 logic unchanged. Adds BUY NOW / SELL NOW / EXIT labels and a "DO NOW" status box. Audit and FVG tables removed.
+// Tested on XAUUSD 5m (Oct 4 - Nov 26, 2026): 150 trades, PF 1.68, +8.11%, max drawdown 1.42%. In-sample, so forward test before trusting it.
+// Each session has its own ADX floor, trade cap, risk size and VWAP reset. Gate = Classic V4, engine = All.
+// Costs = spread only. Slippage 20 ticks x 0.01 = 0.20 per side (about a 0.40 spread). For NAS100 CFD set slippage to 5.
+
+// ===== 0. CHART =====
+gCC = "00 - Chart"
+cleanChart = input.bool(true, "Clean Chart (only BUY/SELL, live SL/TP, VWAP, next HTF targets and the status box)", group=gCC, display=display.none)
+
+// ===== 1. MARKET AND SESSIONS (24h) =====
+gM = "01 - Market & Sessions"
+tz = input.string("America/New_York", "Exchange Timezone (every time below uses this)", group=gM, display=display.none)
+useNY = input.bool(true, "Trade New York Session", group=gM, display=display.none)
+nySess = input.session("0930-1500", "New York Entries", group=gM, display=display.none)
+useLondon = input.bool(false, "Trade London Session", group=gM, display=display.none)
+londonSess = input.session("0300-0930", "London Entries", group=gM, display=display.none)
+useAsia = input.bool(true, "Trade Asia Session", group=gM, display=display.none)
+asiaSess = input.session("1900-0300", "Asia Entries", group=gM, display=display.none)
+anchorNY = input.session("0930-1000", "VWAP Reset Window: New York", group=gM, display=display.none)
+anchorLondon = input.session("0300-0330", "VWAP Reset Window: London", group=gM, display=display.none)
+anchorAsia = input.session("1900-1930", "VWAP Reset Window: Asia", group=gM, display=display.none)
+dayRollMin = input.int(1080, "New Trading Day Starts (minutes after midnight, 1080 = 18:00)", group=gM, display=display.none)
+flatMin = input.int(975, "Flatten Everything From (975 = 16:15; Lucid deadline is 16:45)", group=gM, display=display.none)
+flatUntilMin = input.int(1080, "Stay Flat Until (1080 = 18:00)", group=gM, display=display.none)
+useEOD = input.bool(true, "Flatten Before The Daily Break (no overnight past the break)", group=gM, display=display.none)
+holOn = input.bool(true, "Holiday Early-Close Guard (Lucid closes early on these dates)", group=gM, display=display.none)
+holDates = input.string("2026-11-26,2026-11-27,2026-12-24,2027-01-18,2027-02-15,2027-05-31,2027-06-18,2027-07-05,2027-09-06,2027-11-25,2027-11-26", "Holiday / Early-Close Dates (NY date, yyyy-MM-dd, comma separated)", group=gM, display=display.none)
+holNoEntry = input.int(1100, "Holiday: No New Entries From (HHMM New York)", minval=0, maxval=2359, group=gM, display=display.none)
+holFlat = input.int(1230, "Holiday: Close Everything At (HHMM New York)", minval=0, maxval=2359, group=gM, display=display.none)
+shadeSessionsIn = input.bool(true, "Shade Sessions On Chart (blue NY, orange London, purple Asia)", group=gM, display=display.none)
+
+// ===== 2. DIRECTION AND ENGINE =====
+gD = "02 - Direction & Engine"
+directionMode = input.string("Both", "Test Mode", options=["Both", "Short Only", "Long Only"], group=gD, display=display.none)
+allowLong = input.bool(true, "Enable Longs", group=gD, display=display.none)
+allowShort = input.bool(true, "Enable Shorts", group=gD, display=display.none)
+entryEngine = input.string("All", "Entry Engine", options=["Pullback", "VWAP Reclaim", "Pullback + VWAP", "Zone/FVG Retest", "All"], group=gD, display=display.none)
+pbOn = input.bool(true, "Use The Pullback Signal", group=gD, display=display.none)
+
+effectiveLong = allowLong and directionMode != "Short Only"
+effectiveShort = allowShort and directionMode != "Long Only"
+
+usePullback = pbOn and (entryEngine == "Pullback" or entryEngine == "Pullback + VWAP" or entryEngine == "All")
+useVWAPReclaim = entryEngine == "VWAP Reclaim" or entryEngine == "Pullback + VWAP" or entryEngine == "All"
+useZoneRetest = entryEngine == "Zone/FVG Retest" or entryEngine == "All"
+
+// ===== 3. MULTI-TIMEFRAME CONFIRMATION =====
+gT = "03 - Multi-Timeframe Confirmation"
+gateMode = input.string("Classic V4", "Trend Gate", options=["MTF 10m+15m", "Classic V4"], group=gT, display=display.none)
+tf1 = input.timeframe("10", "Confirmation Timeframe 1", group=gT, display=display.none)
+tf2 = input.timeframe("15", "Confirmation Timeframe 2", group=gT, display=display.none)
+mtfRule = input.string("Both agree", "MTF Rule", options=["Both agree", "Either agrees"], group=gT, display=display.none)
+requireVwapSide = input.bool(false, "MTF Gate: Also Require Price On Trend Side Of VWAP", group=gT, display=display.none)
+adxMinMTF = input.float(14, "MTF Gate: Minimum ADX", minval=0, group=gT, display=display.none)
+classicHtf = input.timeframe("60", "Classic Gate: Higher Timeframe", group=gT, display=display.none)
+adxMinClassic = input.float(14, "Classic Gate: Minimum ADX", minval=0, group=gT, display=display.none)
+emaFastLen = input.int(20, "Fast EMA", minval=2, group=gT, display=display.none)
+emaSlowLen = input.int(50, "Slow EMA", minval=3, group=gT, display=display.none)
+adxLen = input.int(14, "ADX Length", minval=2, group=gT, display=display.none)
+atrLen = input.int(14, "ATR Length", minval=2, group=gT, display=display.none)
+
+// ===== 3b. SESSION RULES =====
+gS = "03b - Session Rules"
+adxFloorAsia = input.float(17, "Asia: Minimum ADX", minval=0, group=gS, display=display.none)
+adxFloorLondon = input.float(18, "London: Minimum ADX", minval=0, group=gS, display=display.none)
+capAsia = input.int(3, "Asia: Max Trades Per Session", minval=1, group=gS, display=display.none)
+capLondon = input.int(4, "London: Max Trades Per Session", minval=1, group=gS, display=display.none)
+riskMultAsia = input.float(0.5, "Asia: Risk Size Multiplier", minval=0.1, maxval=2, step=0.05, group=gS, display=display.none)
+riskMultLondon = input.float(0.75, "London: Risk Size Multiplier", minval=0.1, maxval=2, step=0.05, group=gS, display=display.none)
+riskMultNY = input.float(1.0, "New York: Risk Size Multiplier", minval=0.1, maxval=2, step=0.05, group=gS, display=display.none)
+useLateRule = input.bool(false, "New York: Stricter After Cutoff (tested: OFF gave more trades and similar profit)", group=gS, display=display.none)
+lateStartMin = input.int(720, "New York Cutoff (minutes after midnight, 720 = 12:00)", group=gS, display=display.none)
+lateAdx = input.float(25, "After Cutoff: Minimum ADX", minval=0, group=gS, display=display.none)
+
+// ===== 4. ENTRY RULES =====
+gP = "04 - Entry Rules"
+pbBars = input.int(5, "Pullback Lookback Bars", minval=1, group=gP, display=display.none)
+touchBufferATR = input.float(0.25, "EMA Touch Buffer (ATR)", minval=0, step=0.05, group=gP, display=display.none)
+maxExtATR = input.float(1.1, "Max Distance From EMA (ATR)", minval=0.1, step=0.1, group=gP, display=display.none)
+minBodyATR = input.float(0.05, "Min Confirmation Body (ATR)", minval=0, step=0.05, group=gP, display=display.none)
+maxTradesPerDay = input.int(5, "Max Trades Per Day", minval=1, group=gP, display=display.none)
+strongAdx = input.float(25, "Strong Trend ADX (gives bonus trades)", minval=10, group=gP, display=display.none)
+bonusTrades = input.int(2, "Bonus Trades On Strong-Trend Days", minval=0, maxval=5, group=gP, display=display.none)
+cooldownAfterLoss = input.int(1, "Bars To Wait After A Loss", minval=1, group=gP, display=display.none)
+useStrongCandle = input.bool(false, "Stronger Entry Candle (real body + close near the extreme)", group=gP, display=display.none)
+strongBodyATR = input.float(0.25, "Stronger Candle: Min Body (ATR)", minval=0, step=0.05, group=gP, display=display.none)
+closeFrac = input.float(0.60, "Stronger Candle: Close Must Be In This Share Of The Range (0.6 = top/bottom 40%)", minval=0.5, maxval=0.95, step=0.05, group=gP, display=display.none)
+
+gB = "04b - Counter-Trend Zone Bounce"
+bounceMode = input.string("Off", "Counter-Trend Zone Bounce", options=["Off", "Longs only", "Shorts only", "Both"], group=gB, display=display.none)
+bounceStretchATR = input.float(1.0, "Bounce: Price Must Be This Far From VWAP (ATR)", minval=0, step=0.1, group=gB, display=display.none)
+bounceBodyATR = input.float(0.40, "Bounce: Min Reversal Candle Body (ATR)", minval=0, step=0.05, group=gB, display=display.none)
+bounceMaxAdx = input.float(35, "Bounce: Skip When ADX Is Above (strong trend)", minval=10, group=gB, display=display.none)
+bounceRR = input.float(1.5, "Bounce: Target (R)", minval=0.5, step=0.25, group=gB, display=display.none)
+bounceRiskMult = input.float(0.5, "Bounce: Risk Size Multiplier", minval=0.1, maxval=2, step=0.05, group=gB, display=display.none)
+
+// ===== 5. ZONES AND FVG =====
+gZ = "05 - Zones & FVG"
+zoneLen = input.int(5, "Swing Length For Demand/Supply Zones", minval=2, maxval=20, group=gZ, display=display.none)
+maxZones = input.int(3, "Max Active Demand/Supply Zones Per Type", minval=1, maxval=8, group=gZ, display=display.none)
+useFVG = input.bool(false, "Use Valid FVGs In Trading Logic (uses ALL valid FVGs)", group=gZ, display=display.none)
+fvgMinATR = input.float(0.10, "Min FVG Size (ATR)", minval=0, step=0.05, group=gZ, display=display.none)
+zoneProxATR = input.float(0.30, "Zone Touch Distance (ATR)", minval=0, step=0.05, group=gZ, display=display.none)
+zoneFilter = input.bool(false, "Zone Filter: Entry Must Be At A Demand/Supply Zone (or valid FVG)", group=gZ, display=display.none)
+showZonesIn = input.bool(true, "Draw Demand/Supply Zones", group=gZ, display=display.none)
+
+gV = "05b - FVG Reader"
+showFVGIn = input.bool(true, "Draw FVGs", group=gV, display=display.none)
+fvgView = input.string("Valid + invalid (labeled)", "Show FVGs As", options=["Valid + invalid (labeled)", "Valid only", "Starred only"], group=gV, display=display.none)
+starSide = input.string("Both sides", "Show FVGs For", options=["Both sides", "Bullish (blue) only", "Bearish (orange) only"], group=gV, display=display.none)
+showFilled = input.bool(true, "Also Show Filled FVGs (gray history, ends where price filled it)", group=gV, display=display.none)
+showFvgLabelsIn = input.bool(true, "Label Each FVG (valid / invalid + reason)", group=gV, display=display.none)
+fvgValidate = input.bool(true, "Validate FVGs (invalid ones are ignored by the strategy)", group=gV, display=display.none)
+fvgDispATR = input.float(0.5, "Valid FVG: Min Middle Candle Body (ATR)", minval=0, step=0.1, group=gV, display=display.none)
+fvgMaxAge = input.int(120, "Valid FVG: Max Age (bars)", minval=5, group=gV, display=display.none)
+fvgMaxTouches = input.int(1, "Valid FVG: Max Taps", minval=0, maxval=5, group=gV, display=display.none)
+fvgNeedTrend = input.bool(true, "Valid FVG: Must Agree With 10m/15m Trend (turn off to see both directions as valid)", group=gV, display=display.none)
+fvgMaxDistATR = input.float(4.0, "Starred FVG: Max Distance From Price (ATR)", minval=0.5, step=0.5, group=gV, display=display.none)
+maxFvgs = input.int(20, "FVGs Kept On Chart (history)", minval=1, maxval=60, group=gV, display=display.none)
+
+// ===== 6. RISK AND EXITS =====
+gR = "06 - Risk & Exits"
+riskPct = input.float(0.75, "Equity Risk Per Trade (%)", minval=0.05, maxval=3, step=0.05, group=gR, display=display.none)
+maxExposurePct = input.float(300, "Max Notional Exposure (%)", minval=10, maxval=1000, step=10, group=gR, display=display.none)
+qtyStep = input.float(1, "Quantity Step (set to your broker's minimum deal size)", minval=0.001, group=gR, display=display.none)
+stopMode = input.string("ATR", "Stop Mode", options=["ATR", "Structure"], group=gR, display=display.none)
+tpMode = input.string("R Multiple", "Take Profit Mode", options=["R Multiple", "Next Zone"], group=gR, display=display.none)
+stopAtrMult = input.float(1.5, "ATR Stop Multiple", minval=0.5, step=0.1, group=gR, display=display.none)
+structLookback = input.int(8, "Structure Stop: Swing Lookback Bars", minval=2, group=gR, display=display.none)
+structBufferATR = input.float(0.25, "Structure Stop: Buffer (ATR)", minval=0, step=0.05, group=gR, display=display.none)
+minStopATR = input.float(1.0, "Structure Stop: Min Distance (ATR)", minval=0.3, step=0.1, group=gR, display=display.none)
+maxStopATR = input.float(2.5, "Structure Stop: Max Distance (ATR)", minval=0.5, step=0.1, group=gR, display=display.none)
+minStopPct = input.float(0.15, "Minimum Stop Size (% of price)", minval=0, step=0.01, group=gR, display=display.none)
+rewardRisk = input.float(2.0, "Target (R) For R Multiple Mode / Fallback", minval=1, step=0.25, group=gR, display=display.none)
+minTpR = input.float(1.5, "Next Zone TP: Minimum R", minval=0.5, step=0.25, group=gR, display=display.none)
+maxTpR = input.float(4.0, "Next Zone TP: Maximum R", minval=1, step=0.25, group=gR, display=display.none)
+tpBufferATR = input.float(0.10, "Next Zone TP: Stop Short Of Zone (ATR)", minval=0, step=0.05, group=gR, display=display.none)
+useBreakEven = input.bool(true, "Enable Break-Even", group=gR, display=display.none)
+beR = input.float(2.0, "Break-Even Activation (R)", minval=0.25, step=0.25, group=gR, display=display.none)
+beExtraPts = input.float(0.4, "Break-Even Extra Points (about the spread)", minval=0, step=0.1, group=gR, display=display.none)
+beLockR = input.float(0.3, "Break-Even Locks In This Much Profit (R)", minval=0, maxval=0.9, step=0.05, group=gR, display=display.none)
+ddGuardPct = input.float(1.5, "Drawdown Guard: Halve Risk When Equity Is This % Below Its Peak (0 = off)", minval=0, step=0.25, group=gR, display=display.none)
+ddGuardMult = input.float(0.5, "Drawdown Guard: Risk Multiplier While Active", minval=0.1, maxval=1, step=0.05, group=gR, display=display.none)
+skipSunday = input.bool(true, "No Entries On Sunday Evening (week open)", group=gR, display=display.none)
+useTrail = input.bool(true, "Enable ATR Trailing Stop", group=gR, display=display.none)
+trailActR = input.float(3.0, "Trailing Activation (R)", minval=0.25, step=0.25, group=gR, display=display.none)
+trailAtrMult = input.float(3.0, "Trailing Distance (ATR)", minval=0.5, step=0.1, group=gR, display=display.none)
+maxDailyLossPct = input.float(1.5, "Stop Trading After Daily Loss (%)", minval=0.1, step=0.1, group=gR, display=display.none)
+maxLossStreak = input.int(2, "Stop For The Day After This Many Losses In A Row (0 = off)", minval=0, maxval=10, group=gR, display=display.none)
+
+// ===== 7. COSTS =====
+gC = "07 - Costs"
+feePct = input.float(0.0, "Commission Per Side (%) (0 for CFDs)", minval=0, step=0.001, group=gC, display=display.none)
+slipTicks = input.int(2, "Slippage Per Side (ticks) = half the spread", minval=0, group=gC, display=display.none)
+costMultiple = input.float(8.0, "Min Target / Round-Trip Cost", minval=1, step=0.5, group=gC, display=display.none)
+
+declaredFeePct = 0.0
+declaredSlipTicks = 2
+costInputsMatch = math.abs(feePct - declaredFeePct) < 0.0000001 and slipTicks == declaredSlipTicks
+
+// ===== 8. DISPLAY =====
+gX = "08 - Display"
+showLevels = input.bool(true, "Show VWAP", group=gX, display=display.none)
+showPlanIn = input.bool(true, "Show SL/TP Zones And Labels On Signals", group=gX, display=display.none)
+showHistory = input.bool(false, "Keep Old Signal Zones On Chart", group=gX, display=display.none)
+showPlanTable = input.bool(false, "Show Trade Plan Box (old, bottom right)", group=gX, display=display.none)
+showSignals = input.bool(true, "Show BUY / SELL / EXIT Labels", group=gX, display=display.none)
+showStatus = input.bool(true, "Show Status Box (top right: what to do now)", group=gX, display=display.none)
+showExitLbl = input.bool(true, "Show EXIT Labels (hidden in Clean Chart)", group=gX, display=display.none)
+showEMAs = input.bool(true, "Show EMAs (hidden in Clean Chart)", group=gX, display=display.none)
+zoneBars = input.int(24, "Signal Zone Length (bars)", minval=5, maxval=100, group=gX, display=display.none)
+
+// ===== 9. SWEEP ENGINE (V9) =====
+gW = "09 - Sweep Engine (liquidity sweep -> 5m BOS -> POI -> 1m entry)"
+useSweep = input.bool(true, "Enable Sweep Engine", group=gW, display=display.none)
+swOwnWin = input.bool(true, "Sweep Engine Uses Its Own Kill Zones (below) Instead Of The Session Windows", group=gW, display=display.none)
+swKz1 = input.session("0200-0500", "Sweep Kill Zone 1 (London)", group=gW, display=display.none)
+swKz2 = input.session("0830-1130", "Sweep Kill Zone 2 (NY AM)", group=gW, display=display.none)
+swUseKz3 = input.bool(false, "Sweep: Also Hunt In The NY PM Kill Zone (Zone 3)", group=gW, display=display.none)
+swKz3 = input.session("1330-1500", "Sweep Kill Zone 3 (NY PM)", group=gW, display=display.none)
+liqAsia = input.session("1900-0000", "Liquidity Range: Asia (its high/low gets marked)", group=gW, display=display.none)
+liqLon = input.session("0200-0500", "Liquidity Range: London", group=gW, display=display.none)
+liqNY = input.session("0830-1200", "Liquidity Range: New York", group=gW, display=display.none)
+swLen5 = input.int(2, "5m Swing Strength (for the 5m BOS)", minval=1, group=gW, display=display.none)
+swDispMult = input.float(0.5, "5m BOS Must Be A Displacement Candle: Body >= x ATR (0 = off)", minval=0, step=0.1, group=gW, display=display.none)
+swUseFVGp = input.bool(true, "POI: 5m Fair Value Gap", group=gW, display=display.none)
+swUseEQ = input.bool(true, "POI: Equilibrium (50% of the leg)", group=gW, display=display.none)
+swUseBRK = input.bool(true, "POI: Breaker Block", group=gW, display=display.none)
+swUseOB = input.bool(true, "POI: Order Block", group=gW, display=display.none)
+swNeedPD = input.bool(true, "POI Must Be In Discount (longs) / Premium (shorts)", group=gW, display=display.none)
+swMaxWait5 = input.int(24, "Cancel Setup If No Entry Within (5m bars after BOS)", minval=1, group=gW, display=display.none)
+swUseIFVG = input.bool(true, "1m Confirm: Inverse FVG", group=gW, display=display.none)
+swUse79 = input.bool(true, "1m Confirm: 79% Extension Close", group=gW, display=display.none)
+swExt79 = input.float(0.79, "1m Confirm: Extension Level", minval=0.5, maxval=1.0, step=0.01, group=gW, display=display.none)
+swUseBOS1 = input.bool(true, "1m Confirm: Break Of Structure", group=gW, display=display.none)
+swLen1 = input.int(2, "1m Swing Strength", minval=1, group=gW, display=display.none)
+swMaxWait1 = input.int(20, "1m Confirmation Window After POI Tap (1m bars)", minval=1, group=gW, display=display.none)
+swSLMode = input.string("Retrace extreme", "Sweep Stop Placement", options=["Retrace extreme", "Sweep extreme"], group=gW, display=display.none)
+swBufATR = input.float(0.10, "Sweep Stop Buffer (ATR)", minval=0, step=0.05, group=gW, display=display.none)
+swMinStopATR = input.float(0.5, "Sweep Min Stop Distance (ATR)", minval=0.1, step=0.1, group=gW, display=display.none)
+swRR = input.float(3.5, "Sweep Target 1:#", minval=0.5, step=0.25, group=gW, display=display.none)
+swTpToDraw = input.bool(true, "Sweep: Use The HTF Draw As Target When It Is Further Than 1:#", group=gW, display=display.none)
+swRiskMult = input.float(1.0, "Sweep: Risk Size Multiplier", minval=0.1, maxval=2, step=0.05, group=gW, display=display.none)
+swShowMarksIn = input.bool(true, "Draw Session Levels, Sweeps, BOS And POIs", group=gW, display=display.none)
+
+gF = "10 - Order Flow Filters"
+swHtfTF = input.timeframe("D", "HTF Structure / Draw Timeframe", group=gF, display=display.none)
+swHtfLen = input.int(3, "HTF Swing Strength", minval=1, group=gF, display=display.none)
+swUsePD = input.bool(true, "Draw On Liquidity: Previous Day High/Low", group=gF, display=display.none)
+swUsePW = input.bool(true, "Draw On Liquidity: Previous Week High/Low", group=gF, display=display.none)
+swUseHSW = input.bool(true, "Draw On Liquidity: HTF Swing Highs/Lows", group=gF, display=display.none)
+swUseBias = input.bool(true, "Sweep: Only Trade With HTF Structure (order flow)", group=gF, display=display.none)
+swUseDraw = input.bool(true, "Sweep: Need An Unswept HTF Draw With Enough Room", group=gF, display=display.none)
+swMinRoom = input.float(2.0, "Min Room To The HTF Draw (R)", minval=0, step=0.25, group=gF, display=display.none)
+swUseDelta = input.bool(true, "Sweep: 1m Volume Delta Must Agree (since POI tap + entry candle)", group=gF, display=display.none)
+ofV82Bias = input.bool(false, "Pullback/VWAP/Zone: Also Require HTF Structure Bias", group=gF, display=display.none)
+ofV82Room = input.bool(false, "Pullback/VWAP/Zone: Also Require Room To The HTF Draw", group=gF, display=display.none)
+swShowHTFIn = input.bool(true, "Show HTF Draw Levels (PDH/PDL, PWH/PWL, HTF swings)", group=gF, display=display.none)
+
+gFT = "12 - FTMO 2-Step"
+ftmoOn = input.bool(false, "FTMO Mode (tracker box + safety stops)", group=gFT, display=display.none)
+ftmoPhase = input.string("Phase 1 (10% target)", "Current Phase", options=["Phase 1 (10% target)", "Phase 2 (5% target)", "Funded (no target)"], group=gFT, display=display.none)
+ftmoMaxLoss = input.float(10, "FTMO Max Loss (% of initial balance)", minval=1, step=0.5, group=gFT, display=display.none)
+ftmoDaily = input.float(5, "FTMO Max Daily Loss (% of initial balance)", minval=1, step=0.5, group=gFT, display=display.none)
+ftmoKill = input.float(6, "Safety: Stop All New Trades At This Total Loss (%)", minval=1, step=0.5, group=gFT, display=display.none)
+ftmoDayKill = input.float(2.5, "Safety: Stop For The Day At This Daily Loss (% of initial)", minval=0.5, step=0.25, group=gFT, display=display.none)
+
+gLU = "13 - Lucid Flex 25K (futures)"
+lucidOn = input.bool(true, "Lucid Mode (contract sizing + floor and consistency tracker)", group=gLU, display=display.none)
+lucPhase = input.string("Evaluation", "Current Phase", options=["Evaluation", "Funded"], group=gLU, display=display.none)
+lucBaseC = input.int(1, "Contracts (MGC) In A Drawdown (below start, or past the $ limit below)", minval=1, maxval=20, group=gLU, display=display.none)
+lucMaxC = input.int(2, "Contracts (MGC) Normally", minval=1, maxval=20, group=gLU, display=display.none)
+lucStepUp = input.float(0, "Profit Needed Before Normal Size ($; 0 = from the start)", minval=0, step=50, group=gLU, display=display.none)
+lucMaxLoss = input.float(1000, "Max Loss Limit ($, EOD trailing)", minval=100, step=50, group=gLU, display=display.none)
+lucDLL = input.float(600, "Daily Loss Limit $ (Lucid DLL ON; 0 = account has none)", minval=0, step=50, group=gLU, display=display.none)
+lucDLLBuf = input.float(50, "Daily Loss Limit: Safety Buffer $", minval=0, step=10, group=gLU, display=display.none)
+lucDownUsd = input.float(300, "Use The Smaller Size When This $ Below The Equity Peak", minval=0, step=50, group=gLU, display=display.none)
+lucLockAt = input.float(100, "Floor Locks At Start Balance + $ (Lucid: $100; 0 = keeps trailing)", minval=0, step=50, group=gLU, display=display.none)
+lucBuffer = input.float(250, "Safety: No New Trades Within $ Of The Floor", minval=0, step=25, group=gLU, display=display.none)
+lucDayCap = input.float(620, "Eval Only: Daily Profit Cap $ (just under 50% of the $1,250 target; 0 = off)", minval=0, step=25, group=gLU, display=display.none)
+lucCushOn = input.bool(true, "Funded Only: Size Each Trade By % Of Room Above The Floor", group=gLU, display=display.none)
+lucCushPct = input.float(15, "Funded Only: Risk % Of Room Per Trade", minval=1, maxval=50, step=1, group=gLU, display=display.none)
+lucFundMinC = input.int(2, "Funded Only: Min Micros", minval=1, maxval=20, group=gLU, display=display.none)
+lucFundMaxC = input.int(4, "Funded Only: Max Micros (more size adds risk, not payouts)", minval=1, maxval=20, group=gLU, display=display.none)
+lucPayOn = input.bool(true, "Funded Only: Simulate Payouts (50% of profit after 5 days of $100+)", group=gLU, display=display.none)
+lucPayMax = input.float(1000, "Funded Only: Max Per Payout $", minval=500, step=100, group=gLU, display=display.none)
+lucTarget = input.float(1250, "Eval Profit Target ($)", minval=100, step=50, group=gLU, display=display.none)
+lucCons = input.float(50, "Eval Consistency (best day max % of profit)", minval=10, maxval=100, step=5, group=gLU, display=display.none)
+lucStartT = input.time(timestamp("06 Dec 2026 18:00 -0500"), "Account Start (tracker resets here: your account's first session)", group=gLU, display=display.none)
+lucSyncProfit = input.float(0, "Sync: Real Profit At Account Start $ (from your Lucid dashboard; 0 = new account)", step=1, group=gLU, display=display.none)
+lucSyncPeak = input.float(0, "Sync: Highest End-Of-Day Profit So Far $ (sets the trailing floor)", step=1, group=gLU, display=display.none)
+lucSyncBest = input.float(0, "Sync: Best Day So Far $ (for the consistency rule)", step=1, group=gLU, display=display.none)
+lucSyncDays = input.int(0, "Sync: Trading Days Already Done (5 or more = sprint over)", minval=0, group=gLU, display=display.none)
+lucStopPass = input.bool(true, "Eval: Stop Trading Once Passed", group=gLU, display=display.none)
+lucGoalCap = input.bool(true, "Eval: Aim Only For What Is Left To Pass", group=gLU, display=display.none)
+lucSprintDays = input.int(5, "Eval Sprint: First Trading Days (0 = off)", minval=0, maxval=20, group=gLU, display=display.none)
+lucSprintPct = input.float(30, "Eval Sprint: Risk % Of Room Per Trade", minval=5, maxval=60, step=1, group=gLU, display=display.none)
+lucSprintMaxC = input.int(4, "Eval Sprint: Max Micros", minval=1, maxval=20, group=gLU, display=display.none)
+lucSprintAbort = input.float(400, "Eval Sprint: Ends For Good Once This $ Below The Peak", minval=0, step=50, group=gLU, display=display.none)
+
+gCT = "14 - Automation (CrossTrade -> Tradovate)"
+ctOn = input.bool(true, "Write CrossTrade Alert Messages (alert Message box: {{strategy.order.alert_message}})", group=gCT, display=display.none)
+ctKey = input.string("XXXX", "CrossTrade Secret Key (type yours here; never share it)", group=gCT, display=display.none)
+ctAcct = input.string("XXXX", "Tradovate Account Name (CrossTrade > My Account > Brokers)", group=gCT, display=display.none)
+ctSym = input.string("MGCG7", "Contract To Trade (MGCG7 = Feb 2027; MGCJ7 = Apr 2027, switch in late January)", group=gCT, display=display.none)
+ctBracket = input.bool(true, "Send Stop + Target With Each Entry (held at Tradovate)", group=gCT, display=display.none)
+ctSafety = input.bool(true, "Safety Close Alerts 10 and 20 Min After The Daily Flatten", group=gCT, display=display.none)
+
+gR11 = "15 - V11.0r: Diagnostics, News Blackout, Add-Ons"
+v11rStatus = input.bool(true, "Status Note At 9:20 AM And 4:30 PM (what the alert's copy sees)", group=gR11, display=display.none)
+v11rSkipNotes = input.bool(true, "Note When A Signal Is Skipped, With The Reason", group=gR11, display=display.none)
+v11rNoVWAP = input.bool(false, "Retire VWAP Reclaim Entries (off: weekend test kept VWAP, $468 vs $733 drawdown)", group=gR11, display=display.none)
+newsOn = input.bool(true, "News Blackout (FOMC 13:30-15:00, flat 13:50; CPI/Jobs/PCE 08:15-09:00, flat 08:20)", group=gR11, display=display.none)
+newsFomcList = input.string("2027-01-27,2027-03-17,2027-04-28,2027-06-09,2027-07-28,2027-09-15,2027-11-17", "FOMC Decision Days (yyyy-MM-dd, comma separated)", group=gR11, display=display.none)
+newsDataList = input.string("2026-12-23,2027-01-08,2027-01-13,2027-01-28,2027-02-05,2027-02-11,2027-02-25,2027-03-05,2027-03-10,2027-03-31,2027-04-02,2027-04-13,2027-04-29,2027-05-07,2027-05-12,2027-05-27,2027-06-04,2027-06-10,2027-06-25,2027-07-02,2027-07-14,2027-07-29,2027-08-06,2027-08-11,2027-08-25,2027-09-03,2027-09-14,2027-09-30,2027-10-08,2027-10-14,2027-10-28,2027-11-05,2027-11-10,2027-11-24,2027-12-03,2027-12-10,2027-12-22", "CPI / Jobs Report / PCE+GDP Days (08:30 ET)", group=gR11, display=display.none)
+lbOn = input.bool(false, "London Breakout Add-On (1 micro, UNTESTED on MGC: your call)", group=gR11, display=display.none)
+lbMinPct = input.float(0.30, "London Breakout: Min Asian Range % Of Price", minval=0.05, step=0.05, group=gR11, display=display.none)
+lbMaxPct = input.float(1.60, "London Breakout: Max Asian Range % Of Price", minval=0.1, step=0.05, group=gR11, display=display.none)
+lbCapPct = input.float(0.60, "London Breakout: Max Stop % Of Price", minval=0.1, step=0.05, group=gR11, display=display.none)
+lbRR = input.float(2.5, "London Breakout: Target (R)", minval=1.0, step=0.5, group=gR11, display=display.none)
+lbBeR = input.float(1.5, "London Breakout: Breakeven At (R)", minval=0.5, step=0.5, group=gR11, display=display.none)
+lbMaxRisk = input.float(200, "London Breakout: Skip If 1-Micro Risk Is Above $", minval=50, step=10, group=gR11, display=display.none)
+
+ctHead(string ctCmd) =>
+    "key=" + ctKey + ";\ncommand=" + ctCmd + ";\naccount=" + ctAcct + ";\ninstrument=" + ctSym + ";\n"
+
+ctEntryMsg(string ctSide, float ctQty, float ctStopD, float ctTpD) =>
+    string ctM = ctHead("FLATPLACE") + "action=" + ctSide + ";\nqty=" + str.tostring(math.round(ctQty)) + ";\norder_type=MARKET;\ntif=DAY;\n"
+    if ctBracket
+        ctM += "take_profit=" + str.tostring(math.max(1, math.round(ctTpD / syminfo.mintick))) + " ticks;\nstop_loss=" + str.tostring(math.max(1, math.round(ctStopD / syminfo.mintick))) + " ticks;\n"
+    ctM + "destination=tradovate;"
+
+ctExitMsg = ctOn ? ctHead("CLOSEPOSITION") + "destination=tradovate;" : ""
+
+gWR = "11 - Win Rate"
+usePartial = input.bool(false, "Take Partial Profit (counts the trade as a winner once it pays)", group=gWR, display=display.none)
+partialR = input.float(1.0, "Partial At (R)", minval=0.25, step=0.25, group=gWR, display=display.none)
+partialPct = input.int(50, "Partial Size (%)", minval=10, maxval=90, group=gWR, display=display.none)
+pbSkipAsia = input.bool(true, "Pullback: Skip The Asia Session", group=gWR, display=display.none)
+zoneSkipEve = input.bool(true, "Zone: Skip 7pm-Midnight NY (early Asia)", group=gWR, display=display.none)
+vwapSkipEve = input.bool(true, "VWAP: Skip 7pm-Midnight NY (early Asia)", group=gWR, display=display.none)
+mixedMode = input.string("Skip (V11.0r)", "Mixed Signals (2+ engines on one candle, e.g. Pullback + VWAP)", options=["Skip (V11.0r)", "Allow (normal size)", "Boost (+1 micro)"], group=gWR, display=display.none)
+noWestLongs = input.bool(false, "No Longs 3:00 AM - 5:00 PM New York (gold tends to drift down in Western hours)", group=gWR, display=display.none)
+
+// ===== 16-21. V12.0 INPUTS =====
+gV12 = "16 - V12.0: Parity, Core Fixes, Exits"
+v12Parity = input.bool(false, "V11.0r Parity Mode (turns EVERY V12 change off: use it for A/B tests)", group=gV12, display=display.none)
+v12Anchor = input.bool(true, "Anchor % Risk Gate, Daily Loss % And Drawdown Guard To The Account After Account Start", group=gV12, display=display.none)
+ladOn = input.bool(true, "Profit-Lock Ladder (replaces the 2R break-even that never fires on 2R targets)", group=gV12, display=display.none)
+lad1R = input.float(1.25, "Ladder Step 1: When The Trade Reaches (R)", minval=0.25, step=0.05, group=gV12, display=display.none)
+lad1Lock = input.float(0.20, "Ladder Step 1: Lock (R)", minval=0, step=0.05, group=gV12, display=display.none)
+lad2R = input.float(1.60, "Ladder Step 2: When The Trade Reaches (R) (0 = off)", minval=0, step=0.05, group=gV12, display=display.none)
+lad2Lock = input.float(0.80, "Ladder Step 2: Lock (R)", minval=0, step=0.05, group=gV12, display=display.none)
+lad3R = input.float(2.20, "Ladder Step 3: When The Trade Reaches (R) (0 = off; only targets beyond 2.2R)", minval=0, step=0.05, group=gV12, display=display.none)
+lad3Lock = input.float(1.50, "Ladder Step 3: Lock (R)", minval=0, step=0.05, group=gV12, display=display.none)
+tdOn = input.bool(false, "Time-Decay Exit For Stagnant Trades (test before using)", group=gV12, display=display.none)
+tdBars = input.int(15, "Time-Decay: After This Many 5m Bars In The Trade", minval=3, group=gV12, display=display.none)
+tdNeedR = input.float(0.5, "Time-Decay: If The Trade Never Reached (R)", minval=0.1, step=0.1, group=gV12, display=display.none)
+tdNeedStall = input.bool(true, "Time-Decay: Only When Momentum Stalls (close back through EMA 20, or 3-bar 1m delta against the trade)", group=gV12, display=display.none)
+tdAction = input.string("Tighten stop", "Time-Decay: Action", options=["Tighten stop", "Exit at market"], group=gV12, display=display.none)
+tdTightR = input.float(0.5, "Time-Decay: Tightened Stop (R of loss)", minval=0, maxval=1, step=0.05, group=gV12, display=display.none)
+mcTag = input.bool(true, "Tag Entry Comments With Risk $ And Regime (read by validation/lucid_mc.py)", group=gV12, display=display.none)
+
+gRG = "17 - V12.0: Regime Engine (closed bars, no lookahead)"
+rgOn = input.bool(true, "Regime Engine (Trend / Balanced / Chop): routes the V12 modules", group=gRG, display=display.none)
+rgKerLen = input.int(20, "Efficiency Ratio Length (5m)", minval=5, group=gRG, display=display.none)
+rgHtfTF = input.timeframe("60", "Higher Timeframe For The Second Efficiency Ratio", group=gRG, display=display.none)
+rgKerLenH = input.int(10, "Efficiency Ratio Length (higher timeframe)", minval=3, group=gRG, display=display.none)
+rgKerTrend = input.float(0.30, "Trend Point: 5m Efficiency Ratio At Least", minval=0, maxval=1, step=0.01, group=gRG, display=display.none)
+rgKerTrendH = input.float(0.25, "Trend Point: Higher-Timeframe Efficiency Ratio At Least", minval=0, maxval=1, step=0.01, group=gRG, display=display.none)
+rgAdxTrend = input.float(20, "Trend Point: ADX At Least And Rising (vs 3 bars ago)", minval=0, group=gRG, display=display.none)
+rgChopLen = input.int(14, "Choppiness Index Length", minval=5, group=gRG, display=display.none)
+rgChopTrend = input.float(45, "Trend Point: Choppiness Index At Most", minval=0, maxval=100, group=gRG, display=display.none)
+rgSlopeBars = input.int(6, "VWAP Slope Lookback (bars)", minval=2, group=gRG, display=display.none)
+rgSlopeTrend = input.float(0.30, "Trend Point: |VWAP Slope| At Least (ATR per lookback)", minval=0, step=0.05, group=gRG, display=display.none)
+rgTrendMin = input.int(3, "Trend: Points Needed (of 5)", minval=1, maxval=5, group=gRG, display=display.none)
+rgAtrPctLen = input.int(150, "Volatility Rank Lookback (bars)", minval=20, group=gRG, display=display.none)
+rgHotPct = input.float(90, "Chop: ATR Rank At Least (%)", minval=50, maxval=100, group=gRG, display=display.none)
+rgKerRange = input.float(0.18, "Chop: ...And 5m Efficiency Ratio Below", minval=0, maxval=1, step=0.01, group=gRG, display=display.none)
+rgChopHot = input.float(61.8, "Chop: ...Or Choppiness Index At Least", minval=0, maxval=100, group=gRG, display=display.none)
+rgBlockChop = input.bool(false, "Block The V11 Engines (Pullback/VWAP/Zone/Bounce/Sweep) In Chop (test before using)", group=gRG, display=display.none)
+rgShade = input.bool(false, "Tint The Background By Regime (green Trend, blue Balanced, red Chop)", group=gRG, display=display.none)
+
+gMR = "18 - V12.0: Module A, VWAP Band Mean Reversion"
+mrOn = input.bool(false, "Module A: VWAP Band Fade In The Balanced Regime (OFF until validated)", group=gMR, display=display.none)
+mrUseNY = input.bool(true, "Fade In The New York Window", group=gMR, display=display.none)
+mrSessNY = input.session("1000-1445", "New York Fade Window", group=gMR, display=display.none)
+mrUseAsia = input.bool(true, "Fade In The Asia Window", group=gMR, display=display.none)
+mrSessAsia = input.session("2000-0200", "Asia Fade Window", group=gMR, display=display.none)
+mrBandIn = input.float(2.0, "Tag Band (standard deviations from the session VWAP)", minval=1, step=0.25, group=gMR, display=display.none)
+mrBandBreak = input.float(3.0, "Trend-Day Cut-Off: A Close Beyond This Many SD Ends Fades On That Side For The Session", minval=1.5, step=0.25, group=gMR, display=display.none)
+mrWalkMax = input.int(3, "Band Walk: Skip When This Many Of The Last 6 Closes Were Outside The Band", minval=1, maxval=6, group=gMR, display=display.none)
+mrMinBars = input.int(6, "Min Bars Since The VWAP Reset", minval=2, group=gMR, display=display.none)
+mrRsiLen = input.int(7, "RSI Length", minval=2, group=gMR, display=display.none)
+mrRsiOS = input.float(25, "RSI Oversold (longs, lowest of the last 3 bars)", minval=1, maxval=50, group=gMR, display=display.none)
+mrRsiOB = input.float(75, "RSI Overbought (shorts, highest of the last 3 bars)", minval=50, maxval=99, group=gMR, display=display.none)
+mrBodyATR = input.float(0.15, "Reversal Candle: Min Body (ATR)", minval=0, step=0.05, group=gMR, display=display.none)
+mrMaxAdx = input.float(22, "Skip When ADX Is Above", minval=5, group=gMR, display=display.none)
+mrNeedZone = input.bool(false, "Need A Demand/Supply Zone (or a valid FVG when group 05 uses FVGs) At The Tag", group=gMR, display=display.none)
+mrNeedDelta = input.bool(true, "Need The Entry Candle's 1m Volume Delta To Agree", group=gMR, display=display.none)
+mrStopBufATR = input.float(0.20, "Stop: Beyond The 3-Bar Extreme By (ATR)", minval=0, step=0.05, group=gMR, display=display.none)
+mrMinStopATR = input.float(0.60, "Stop: Min Distance (ATR; the group 06 min % of price also applies)", minval=0.1, step=0.1, group=gMR, display=display.none)
+mrMaxStopATR = input.float(2.0, "Stop: Skip The Fade If Wider Than (ATR)", minval=0.5, step=0.1, group=gMR, display=display.none)
+mrTarget = input.string("VWAP", "Target", options=["VWAP", "0.5 SD short of VWAP", "Fixed R"], group=gMR, display=display.none)
+mrFixedR = input.float(1.5, "Fixed R Target", minval=0.5, step=0.25, group=gMR, display=display.none)
+mrMinR = input.float(1.0, "Skip If The Target Is Below (R)", minval=0.5, step=0.05, group=gMR, display=display.none)
+mrMaxR = input.float(2.5, "Cap The Target At (R)", minval=1, step=0.25, group=gMR, display=display.none)
+mrMaxPerSess = input.int(1, "Max Fades Per Session", minval=1, maxval=5, group=gMR, display=display.none)
+mrSizeMult = input.float(0.5, "Size Multiplier (micros, never below 1)", minval=0.1, maxval=2, step=0.05, group=gMR, display=display.none)
+
+gOB = "19 - V12.0: Module B, NY Opening Range"
+orbOn = input.bool(false, "Module B: NY Opening Range Breakout / Failed Breakout (OFF until validated)", group=gOB, display=display.none)
+orbSess = input.session("0930-0945", "Opening Range Window (COMEX gold pit opens 08:20; 09:30 = equity open)", group=gOB, display=display.none)
+orbTradeSess = input.session("0945-1130", "Trade Window", group=gOB, display=display.none)
+orbMode = input.string("Breakout + Failed breakout", "Mode", options=["Breakout + Failed breakout", "Breakout only", "Failed breakout only"], group=gOB, display=display.none)
+orbMinATR = input.float(0.8, "Range: Min Width (ATR)", minval=0, step=0.1, group=gOB, display=display.none)
+orbMaxATR = input.float(4.0, "Range: Max Width (ATR)", minval=0.5, step=0.25, group=gOB, display=display.none)
+orbBufATR = input.float(0.10, "Breakout: Close Beyond The Range By (ATR)", minval=0, step=0.05, group=gOB, display=display.none)
+orbDispATR = input.float(0.50, "Breakout: Min Candle Body (ATR, displacement)", minval=0, step=0.05, group=gOB, display=display.none)
+orbNeedGate = input.bool(true, "Breakout: Must Agree With The 60m Trend Gate", group=gOB, display=display.none)
+orbStopMode = input.string("Range mid", "Breakout Stop", options=["Range mid", "Far side"], group=gOB, display=display.none)
+orbMaxStopATR = input.float(2.5, "Breakout: Skip If The Stop Is Wider Than (ATR)", minval=0.5, step=0.1, group=gOB, display=display.none)
+orbRR = input.float(2.0, "Breakout Target (R)", minval=1, step=0.25, group=gOB, display=display.none)
+orbFadeBodyATR = input.float(0.30, "Failed Breakout: Min Rejection Body (ATR)", minval=0, step=0.05, group=gOB, display=display.none)
+orbFadeTgt = input.string("Range mid", "Failed Breakout Target", options=["Range mid", "Far side"], group=gOB, display=display.none)
+orbFadeMinR = input.float(1.0, "Failed Breakout: Skip If The Target Is Below (R)", minval=0.5, step=0.05, group=gOB, display=display.none)
+orbFadeMaxR = input.float(2.5, "Failed Breakout: Cap The Target At (R)", minval=1, step=0.25, group=gOB, display=display.none)
+orbFadeNeedBal = input.bool(true, "Failed Breakout: Only In The Balanced Regime", group=gOB, display=display.none)
+orbNeedDelta = input.bool(true, "Need The Signal Candle's 1m Volume Delta To Agree", group=gOB, display=display.none)
+orbStopBufATR = input.float(0.10, "Stop Buffer (ATR)", minval=0, step=0.05, group=gOB, display=display.none)
+orbSizeMult = input.float(1.0, "Size Multiplier (micros, never below 1)", minval=0.1, maxval=2, step=0.05, group=gOB, display=display.none)
+
+gLB2 = "20 - V12.0: Module C, London Breakout+ (switch it on in group 15)"
+lbMode = input.string("Stop orders (V11.0r)", "Entry Mode", options=["Stop orders (V11.0r)", "5m close confirm"], group=gLB2, display=display.none)
+lbEntryTicks = input.int(2, "Stop Orders: Ticks Beyond The Asian Range", minval=1, group=gLB2, display=display.none)
+lbCompress = input.float(0.45, "Compression: Asian Range At Most This Share Of The 20-Day Average Daily Range (0 = off)", minval=0, step=0.05, group=gLB2, display=display.none)
+lbStopMode = input.string("Far side (V11.0r)", "Stop", options=["Far side (V11.0r)", "Range mid"], group=gLB2, display=display.none)
+lbConfEnd = input.int(500, "Close Confirm: No New Entries From (HHMM New York)", minval=100, maxval=800, group=gLB2, display=display.none)
+lbConfBufATR = input.float(0.10, "Close Confirm: Close Beyond The Range By (ATR)", minval=0, step=0.05, group=gLB2, display=display.none)
+lbConfBodyATR = input.float(0.30, "Close Confirm: Min Candle Body (ATR)", minval=0, step=0.05, group=gLB2, display=display.none)
+lbNeedTrend = input.bool(true, "Close Confirm: EMA 20/50 And The London ADX Floor Must Agree", group=gLB2, display=display.none)
+lbFailOn = input.bool(true, "Exit When Price Closes Back Inside The Range (failed break)", group=gLB2, display=display.none)
+lbFailFrac = input.float(0.25, "Failed-Break Exit: Back Inside By This Share Of The Range", minval=0, maxval=1, step=0.05, group=gLB2, display=display.none)
+
+gGD = "21 - V12.0: Green-Day Guard & Sizing"
+gdOn = input.bool(true, "Green-Day Guard (a green day cannot be traded back to red)", group=gGD, display=display.none)
+gdArm = input.float(150, "Arms Once The Day's Closed Profit Reaches $", minval=25, step=25, group=gGD, display=display.none)
+gdLockPct = input.float(50, "Locks This % Of The Day's Best Closed Profit", minval=0, maxval=95, step=5, group=gGD, display=display.none)
+gdSizeMult = input.float(0.5, "Size Multiplier Once Armed (never below 1 micro, then capped by the lock)", minval=0.1, maxval=1, step=0.05, group=gGD, display=display.none)
+gdOpenLock = input.bool(false, "Also Lock Open Profit (the stop follows the day's lock while a trade is open; test first)", group=gGD, display=display.none)
+gdDoneUsd = input.float(0, "Done For The Day Once Closed Profit Reaches $ (0 = off)", minval=0, step=25, group=gGD, display=display.none)
+gdT2On = input.bool(true, "Red-Day Protocol: After A Loss Leaves The Day Red, The Next Trade Must Be A-Grade", group=gGD, display=display.none)
+gdT2Mult = input.float(1.0, "Red-Day Protocol: Risk Cap vs The Previous Trade's Risk (1.0 = no cut; 0.5-0.75 rarely recovers the day at 2R)", minval=0.25, maxval=1, step=0.05, group=gGD, display=display.none)
+gdCommSide = input.float(1.0, "Commission Per Contract Per Side $ (for the guard's cost math)", minval=0, step=0.1, group=gGD, display=display.none)
+lucMultOn = input.bool(false, "Lucid: Apply Session / Bounce / Sweep Risk Multipliers To The Micros (V11.0r ignores them)", group=gGD, display=display.none)
+kOn = input.bool(false, "Fractional-Kelly Sizing Of The Room (Funded; replaces the fixed 15% of room)", group=gGD, display=display.none)
+kEval = input.bool(false, "Kelly: Also In The Evaluation After The Sprint", group=gGD, display=display.none)
+kFrac = input.float(0.25, "Kelly Fraction", minval=0.05, maxval=1, step=0.05, group=gGD, display=display.none)
+kLook = input.int(40, "Kelly: Rolling Window (closed trades)", minval=10, maxval=200, group=gGD, display=display.none)
+kPriorN = input.float(20, "Kelly: Prior Strength (trades)", minval=1, step=1, group=gGD, display=display.none)
+kPriorW = input.float(0.55, "Kelly: Prior Win Rate", minval=0.05, maxval=0.95, step=0.01, group=gGD, display=display.none)
+kPriorWinR = input.float(1.6, "Kelly: Prior Average Win (R; average loss prior = 1R)", minval=0.5, step=0.1, group=gGD, display=display.none)
+kMaxC = input.int(4, "Kelly: Max Micros", minval=1, maxval=20, group=gGD, display=display.none)
+statFrom = input.time(timestamp("18 Oct 2026 18:00 -0400"), "Green-Day Statistics From (set to your backtest start)", group=gGD, display=display.none)
+
+// V12 effective switches: Parity Mode turns every V12 change off
+v12 = not v12Parity
+v12AnchorE = v12 and v12Anchor
+ladOnE = v12 and ladOn
+tdOnE = v12 and tdOn
+rgBlockChopE = v12 and rgBlockChop
+mrOnE = v12 and mrOn
+orbOnE = v12 and orbOn
+gdOnE = v12 and gdOn
+gdOpenLockE = gdOnE and gdOpenLock
+gdT2E = v12 and gdT2On
+lucMultE = v12 and lucMultOn
+kOnE = v12 and kOn
+skipMixedE = v12Parity or mixedMode == "Skip (V11.0r)"
+boostMixedE = v12 and mixedMode == "Boost (+1 micro)"
+lbModeE = v12 ? lbMode : "Stop orders (V11.0r)"
+lbStopMidE = v12 and lbStopMode == "Range mid"
+lbEntryTicksE = v12 ? lbEntryTicks : 2
+lbFailOnE = v12 and lbFailOn
+lbConfEndMin = int(math.floor(lbConfEnd / 100)) * 60 + lbConfEnd % 100
+
+// Effective display switches (Clean Chart hides the busy drawings)
+shadeSessions = shadeSessionsIn and not cleanChart
+showZones = showZonesIn and not cleanChart
+showFVG = showFVGIn and not cleanChart
+showFvgLabels = showFvgLabelsIn and not cleanChart
+showPlan = showPlanIn
+swShowMarks = swShowMarksIn and not cleanChart
+swShowHTF = swShowHTFIn and not cleanChart
+
+// ===== TYPES AND HELPERS =====
+type FVG
+    float lo
+    float hi
+    int born
+    int touches
+    float sz
+    bool disp
+    bool valid
+    bool isBull
+    box bx
+    label lb
+    bool filled
+    int endBar
+
+f_label(bool a, bool b, bool c) =>
+    string s = ""
+    if a
+        s += "Pullback"
+    if b
+        s += (str.length(s) > 0 ? " + " : "") + "VWAP"
+    if c
+        s += (str.length(s) > 0 ? " + " : "") + "Zone"
+    s
+
+// Verdict for one FVG: "valid" or the reason it is not valid
+f_why(FVG g, int ageNow, bool trendOk) =>
+    string r = "valid"
+    if g.filled
+        r := "filled"
+    else if not g.disp
+        r := "weak impulse"
+    else if ageNow > fvgMaxAge
+        r := "too old"
+    else if g.touches > fvgMaxTouches
+        r := "already tested"
+    else if fvgNeedTrend and not trendOk
+        r := "against trend"
+    r
+
+// First zone whose range (widened by prox) contains the reference price. Returns [low, high] or [na, na].
+f_touch(array<float> lo, array<float> hi, float ref, float prox) =>
+    float rLo = na
+    float rHi = na
+    int i = 0
+    while i < array.size(lo)
+        float zl = array.get(lo, i)
+        float zh = array.get(hi, i)
+        if ref <= zh + prox and ref >= zl - prox and na(rLo)
+            rLo := zl
+            rHi := zh
+        i += 1
+    [rLo, rHi]
+
+// Smallest value >= minPx across two arrays (na if none)
+f_minAbove(array<float> a, array<float> b, float minPx) =>
+    float best = na
+    int i = 0
+    while i < array.size(a)
+        float v = array.get(a, i)
+        if v >= minPx and (na(best) or v < best)
+            best := v
+        i += 1
+    int j = 0
+    while j < array.size(b)
+        float w = array.get(b, j)
+        if w >= minPx and (na(best) or w < best)
+            best := w
+        j += 1
+    best
+
+// Largest value <= maxPx across two arrays (na if none)
+f_maxBelow(array<float> a, array<float> b, float maxPx) =>
+    float best = na
+    int i = 0
+    while i < array.size(a)
+        float v = array.get(a, i)
+        if v <= maxPx and (na(best) or v > best)
+            best := v
+        i += 1
+    int j = 0
+    while j < array.size(b)
+        float w = array.get(b, j)
+        if w <= maxPx and (na(best) or w > best)
+            best := w
+        j += 1
+    best
+
+// Lowest valid BEARISH FVG bottom at or above minPx (a take-profit level for longs)
+f_fvgAbove(array<FVG> a, float minPx) =>
+    float best = na
+    int i = 0
+    while i < array.size(a)
+        FVG g = array.get(a, i)
+        if g.valid and not g.isBull and g.lo >= minPx and (na(best) or g.lo < best)
+            best := g.lo
+        i += 1
+    best
+
+// Highest valid BULLISH FVG top at or below maxPx (a take-profit level for shorts)
+f_fvgBelow(array<FVG> a, float maxPx) =>
+    float best = na
+    int i = 0
+    while i < array.size(a)
+        FVG g = array.get(a, i)
+        if g.valid and g.isBull and g.hi <= maxPx and (na(best) or g.hi > best)
+            best := g.hi
+        i += 1
+    best
+
+// ----- Sweep engine helpers -----
+type Sess
+    string name
+    float runHi = na
+    float runLo = na
+    float hi = na
+    float lo = na
+    bool hiSwept = true
+    bool loSwept = true
+    bool active = false
+    line hiLn = na
+    line loLn = na
+
+method track(Sess s, bool isIn, color col) =>
+    if isIn
+        if not s.active
+            s.active := true
+            s.runHi := high
+            s.runLo := low
+        else
+            s.runHi := math.max(s.runHi, high)
+            s.runLo := math.min(s.runLo, low)
+    else if s.active
+        s.active := false
+        s.hi := s.runHi
+        s.lo := s.runLo
+        s.hiSwept := false
+        s.loSwept := false
+        if swShowMarks
+            line.delete(s.hiLn)
+            line.delete(s.loLn)
+            s.hiLn := line.new(bar_index - 1, s.hi, bar_index, s.hi, extend=extend.right, color=col, style=line.style_dashed)
+            s.loLn := line.new(bar_index - 1, s.lo, bar_index, s.lo, extend=extend.right, color=col, style=line.style_dashed)
+    s
+
+method sweep(Sess s) =>
+    int d = 0
+    string nm = ""
+    if not na(s.hi) and not s.hiSwept and high > s.hi
+        s.hiSwept := true
+        if not na(s.hiLn)
+            line.set_x2(s.hiLn, bar_index)
+            line.set_extend(s.hiLn, extend.none)
+        d := -1
+        nm := s.name + " H"
+    if not na(s.lo) and not s.loSwept and low < s.lo
+        s.loSwept := true
+        if not na(s.loLn)
+            line.set_x2(s.loLn, bar_index)
+            line.set_extend(s.loLn, extend.none)
+        d := d == -1 ? 0 : 1
+        nm := d == 0 ? "" : s.name + " L"
+    [d, nm]
+
+f_lastPivots(int len) =>
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
+    lph = ta.valuewhen(not na(ph), ph, 0)
+    lpl = ta.valuewhen(not na(pl), pl, 0)
+    [lph, lpl]
+
+f_htf() =>
+    [lph, lpl] = f_lastPivots(swHtfLen)
+    var int bias = 0
+    if not na(lph) and close > lph
+        bias := 1
+    else if not na(lpl) and close < lpl
+        bias := -1
+    [lph[1], lpl[1], bias[1]]
+
+f_ovl(float t, float b, float h, float l) => not na(t) and not na(b) and h >= math.min(t, b) and l <= math.max(t, b)
+
+f_pd(float t, float b, float e, int d) =>
+    float mid = (t + b) / 2
+    not swNeedPD or (d == 1 ? mid <= e : mid >= e)
+
+f_add(string a, string b) => a == "" ? b : a + "+" + b
+
+f_merge(int cur, int d) => d == 0 ? cur : (cur == 0 or cur == d) ? d : 2
+
+// ----- V12 helpers -----
+// Kaufman efficiency ratio: net move / path length over len bars (1 = straight line, 0 = pure noise)
+f_ker(float src, int len) =>
+    float net = math.abs(src - src[len])
+    float path = math.sum(math.abs(src - src[1]), len)
+    path > 0 ? net / path : 0.0
+
+// Previous completed bar's efficiency ratio (for request.security with lookahead_on: no future data)
+f_kerPrev(int len) =>
+    float k = f_ker(close, len)
+    k[1]
+
+// Rolling R-multiple stats for the Kelly sizing: wins, losses, sum of win R, sum of loss R
+f_kStats(array<float> a) =>
+    int w = 0
+    int l = 0
+    float sw = 0.0
+    float sl = 0.0
+    int i = 0
+    while i < array.size(a)
+        float r = array.get(a, i)
+        if r > 0
+            w += 1
+            sw += r
+        else
+            l += 1
+            sl += -r
+        i += 1
+    [w, l, sw, sl]
+
+// ===== 9. SESSION STATE =====
+inNYW = not na(time(timeframe.period, nySess, tz))
+inLondonW = not na(time(timeframe.period, londonSess, tz))
+inAsiaW = not na(time(timeframe.period, asiaSess, tz))
+inNYOn = useNY and inNYW
+inLondonOn = useLondon and inLondonW
+inAsiaOn = useAsia and inAsiaW
+curSess = inNYOn ? 3 : inLondonOn ? 2 : inAsiaOn ? 1 : 0
+sessOK = curSess > 0
+
+anchNY = not na(time(timeframe.period, anchorNY, tz))
+anchLon = not na(time(timeframe.period, anchorLondon, tz))
+anchAs = not na(time(timeframe.period, anchorAsia, tz))
+newSession = (anchNY and not anchNY[1]) or (anchLon and not anchLon[1]) or (anchAs and not anchAs[1]) or barstate.isfirst
+
+barMin = hour(time, tz) * 60 + minute(time, tz)
+dayRoll = (barMin >= dayRollMin and nz(barMin[1]) < dayRollMin) or barstate.isfirst
+flatZone = barMin >= flatMin and barMin < flatUntilMin
+holToday = holOn and str.contains(holDates, str.format_time(time, "yyyy-MM-dd", tz))
+holNoEntryMin = int(math.floor(holNoEntry / 100)) * 60 + holNoEntry % 100
+holFlatMin = int(math.floor(holFlat / 100)) * 60 + holFlat % 100
+holBlock = holToday and barMin >= holNoEntryMin and barMin < flatUntilMin
+holFlatNow = holToday and barMin >= holFlatMin and barMin < flatUntilMin
+newsDate = str.format_time(time, "yyyy-MM-dd", tz)
+newsFomcDay = newsOn and str.contains(newsFomcList, newsDate)
+newsDataDay = newsOn and str.contains(newsDataList, newsDate)
+newsNoEntry = (newsFomcDay and barMin >= 810 and barMin < 900) or (newsDataDay and barMin >= 495 and barMin < 540)
+newsFlatNow = (newsFomcDay and barMin >= 825 and barMin < 900) or (newsDataDay and barMin >= 495 and barMin < 540)
+lateNY = useLateRule and curSess == 3 and barMin >= lateStartMin
+
+var float cumPV = 0.0
+var float cumV = 0.0
+var float cumP2V = 0.0
+var int vwapBars = 0
+var int tradesToday = 0
+var int lossStreak = 0
+var float dayStartEquity = na
+
+if newSession
+    cumPV := 0.0
+    cumV := 0.0
+    cumP2V := 0.0
+    vwapBars := 0
+    tradesToday := 0
+
+if dayRoll
+    dayStartEquity := strategy.equity
+    lossStreak := 0
+
+// V12: day / week state for the Green-Day Guard and the green-day statistics
+var float gdNetAtRoll = 0.0
+var float gdDayPeak = 0.0
+var int gdClosedAtRoll = 0
+var float gdLastRisk = 0.0
+var int stDays = 0
+var int stGreen = 0
+var int st100 = 0
+var int stWeeks = 0
+var int stWeeks4 = 0
+var int wkGreen = 0
+var int wkTraded = 0
+var int stRedRun = 0
+var int stMaxRedRun = 0
+if dayRoll
+    if not barstate.isfirst
+        float dFin = strategy.netprofit - gdNetAtRoll
+        bool statOn = time >= statFrom
+        // trades closed since the last roll (exits are visible here, so a trade belongs to the day it closed in)
+        if statOn and strategy.closedtrades - gdClosedAtRoll > 0
+            stDays += 1
+            wkTraded += 1
+            if dFin > 0
+                stGreen += 1
+                wkGreen += 1
+                stRedRun := 0
+            else
+                stRedRun += 1
+                stMaxRedRun := math.max(stMaxRedRun, stRedRun)
+            if dFin >= 100
+                st100 += 1
+        // A new week starts when the new trading day's weekday is not after the finished day's weekday
+        int dowDone = dayofweek(time[1] + 21600000, tz)
+        int dowNew = dayofweek(time + 21600000, tz)
+        if dowNew <= dowDone
+            if statOn and wkTraded > 0
+                stWeeks += 1
+                if wkGreen >= 4
+                    stWeeks4 += 1
+            wkGreen := 0
+            wkTraded := 0
+    gdNetAtRoll := strategy.netprofit
+    gdDayPeak := 0.0
+    gdClosedAtRoll := strategy.closedtrades
+gdDayClosed = strategy.netprofit - gdNetAtRoll
+gdDayPeak := math.max(gdDayPeak, gdDayClosed)
+
+volForVwap = volume > 0 ? volume : 1.0
+cumPV += hlc3 * volForVwap
+cumV += volForVwap
+cumP2V += hlc3 * hlc3 * volForVwap
+vwapBars += 1
+
+vwap = cumV > 0 ? cumPV / cumV : close
+// V12: volume-weighted standard deviation of price around the session VWAP (for the Module A bands)
+vwapSd = cumV > 0 ? math.sqrt(math.max(cumP2V / cumV - vwap * vwap, 0.0)) : 0.0
+
+// ===== 10. INDICATORS AND TREND GATE =====
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+atrValue = ta.atr(atrLen)
+[plusDI, minusDI, adxValue] = ta.dmi(adxLen, adxLen)
+
+t1Fast = request.security(syminfo.tickerid, tf1, ta.ema(close, emaFastLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+t1Slow = request.security(syminfo.tickerid, tf1, ta.ema(close, emaSlowLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+t2Fast = request.security(syminfo.tickerid, tf2, ta.ema(close, emaFastLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+t2Slow = request.security(syminfo.tickerid, tf2, ta.ema(close, emaSlowLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+cFast = request.security(syminfo.tickerid, classicHtf, ta.ema(close, emaFastLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+cSlow = request.security(syminfo.tickerid, classicHtf, ta.ema(close, emaSlowLen)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+
+bull1 = t1Fast > t1Slow
+bear1 = t1Fast < t1Slow
+bull2 = t2Fast > t2Slow
+bear2 = t2Fast < t2Slow
+
+mtfBull = mtfRule == "Both agree" ? (bull1 and bull2) : (bull1 or bull2)
+mtfBear = mtfRule == "Both agree" ? (bear1 and bear2) : (bear1 or bear2)
+
+isClassic = gateMode == "Classic V4"
+gateBull = isClassic ? cFast > cSlow : mtfBull
+gateBear = isClassic ? cFast < cSlow : mtfBear
+adxMinE = isClassic ? adxMinClassic : adxMinMTF
+sessFloor = curSess == 1 ? adxFloorAsia : curSess == 2 ? adxFloorLondon : (lateNY ? lateAdx : 0.0)
+adxMinUse = math.max(adxMinE, sessFloor)
+
+chartSecs = timeframe.in_seconds()
+mtfValid = isClassic ? timeframe.in_seconds(classicHtf) > chartSecs : (timeframe.in_seconds(tf1) > chartSecs and timeframe.in_seconds(tf2) > chartSecs)
+
+vwapSideLong = isClassic or not requireVwapSide or close > vwap
+vwapSideShort = isClassic or not requireVwapSide or close < vwap
+classicVwapLong = not isClassic or close > vwap
+classicVwapShort = not isClassic or close < vwap
+
+trendLong = emaFast > emaSlow and gateBull and adxValue >= adxMinUse and plusDI > minusDI and vwapSideLong and classicVwapLong
+trendShort = emaFast < emaSlow and gateBear and adxValue >= adxMinUse and minusDI > plusDI and vwapSideShort and classicVwapShort
+
+// ===== 10b. V12 REGIME ENGINE (every input is a closed bar; the HTF value is the previous completed HTF bar) =====
+// Trend points (0-5): 5m efficiency ratio, HTF efficiency ratio, ADX level and slope, choppiness, VWAP slope.
+// Chop: ATR rank in the top band with no direction. Squeeze: Bollinger(20, 2) inside Keltner(20, 1.5).
+f_regime(float kerH) =>
+    float k5 = f_ker(close, rgKerLen)
+    float atrSum = math.sum(ta.atr(1), rgChopLen)
+    float hl = ta.highest(high, rgChopLen) - ta.lowest(low, rgChopLen)
+    float chop = hl > 0 ? 100 * math.log10(atrSum / hl) / math.log10(rgChopLen) : 50.0
+    float rank = ta.percentrank(atrValue, rgAtrPctLen)
+    [bbM, bbU, bbL] = ta.bb(close, 20, 2.0)
+    [kcM, kcU, kcL] = ta.kc(close, 20, 1.5)
+    bool sqz = bbU < kcU and bbL > kcL
+    bool sqzOff = sqz[1] and not sqz
+    float sqzRecent = math.sum(sqzOff ? 1 : 0, 4)
+    float slope = vwapBars > rgSlopeBars and atrValue > 0 ? (vwap - vwap[rgSlopeBars]) / atrValue : 0.0
+    int pts = (k5 >= rgKerTrend ? 1 : 0) + (kerH >= rgKerTrendH ? 1 : 0) + (adxValue >= rgAdxTrend and adxValue > adxValue[3] ? 1 : 0) + (chop <= rgChopTrend ? 1 : 0) + (math.abs(slope) >= rgSlopeTrend ? 1 : 0)
+    bool hot = rank >= rgHotPct and (k5 < rgKerRange or chop >= rgChopHot)
+    int reg = not rgOn ? 0 : hot ? 3 : pts >= rgTrendMin ? 1 : 2
+    [reg, pts, k5, chop, rank, sqz, sqzRecent > 0]
+rgKerH = request.security(syminfo.tickerid, rgHtfTF, f_kerPrev(rgKerLenH), gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+// regime: 0 = engine off, 1 = Trend, 2 = Balanced, 3 = Chop (high volatility without direction)
+[regime, rgTrendPts, rgKer5, rgChop, rgAtrRank, rgSqueeze, rgSqzFired] = f_regime(rgKerH)
+rgTxt = regime == 1 ? "Trend" : regime == 2 ? "Balanced" : regime == 3 ? "Chop" : "off"
+rgLetter = regime == 1 ? "T" : regime == 2 ? "B" : regime == 3 ? "C" : "-"
+
+// ===== 11. DEMAND / SUPPLY ZONES =====
+var array<float> dLo = array.new<float>()
+var array<float> dHi = array.new<float>()
+var array<box> dBox = array.new<box>()
+var array<float> sLo = array.new<float>()
+var array<float> sHi = array.new<float>()
+var array<box> sBox = array.new<box>()
+var array<float> swHi = array.new<float>()
+var array<float> swLo = array.new<float>()
+
+pivLow = ta.pivotlow(low, zoneLen, zoneLen)
+pivHigh = ta.pivothigh(high, zoneLen, zoneLen)
+
+// New demand zone from a confirmed swing low (zone = the swing candle's lower body)
+if not na(pivLow)
+    float zl = pivLow
+    float zh = math.max(math.max(open[zoneLen], close[zoneLen]), zl + atrValue * 0.15)
+    array.unshift(dLo, zl)
+    array.unshift(dHi, zh)
+    box nb = showZones ? box.new(bar_index - zoneLen, zh, bar_index + 1, zl, border_color=color.new(color.green, 60), bgcolor=color.new(color.green, 88), extend=extend.right) : na
+    array.unshift(dBox, nb)
+    array.unshift(swLo, pivLow)
+    if array.size(dLo) > maxZones
+        array.pop(dLo)
+        array.pop(dHi)
+        box.delete(array.pop(dBox))
+    if array.size(swLo) > 8
+        array.pop(swLo)
+
+// New supply zone from a confirmed swing high (zone = the swing candle's upper body)
+if not na(pivHigh)
+    float zh2 = pivHigh
+    float zl2 = math.min(math.min(open[zoneLen], close[zoneLen]), zh2 - atrValue * 0.15)
+    array.unshift(sLo, zl2)
+    array.unshift(sHi, zh2)
+    box nb2 = showZones ? box.new(bar_index - zoneLen, zh2, bar_index + 1, zl2, border_color=color.new(color.red, 60), bgcolor=color.new(color.red, 88), extend=extend.right) : na
+    array.unshift(sBox, nb2)
+    array.unshift(swHi, pivHigh)
+    if array.size(sLo) > maxZones
+        array.pop(sLo)
+        array.pop(sHi)
+        box.delete(array.pop(sBox))
+    if array.size(swHi) > 8
+        array.pop(swHi)
+
+// Remove zones once price closes through them
+int di = array.size(dLo) - 1
+while di >= 0
+    if close < array.get(dLo, di)
+        box.delete(array.get(dBox, di))
+        array.remove(dLo, di)
+        array.remove(dHi, di)
+        array.remove(dBox, di)
+    di -= 1
+
+int si = array.size(sLo) - 1
+while si >= 0
+    if close > array.get(sHi, si)
+        box.delete(array.get(sBox, si))
+        array.remove(sLo, si)
+        array.remove(sHi, si)
+        array.remove(sBox, si)
+    si -= 1
+
+// ===== 12. FVG READER =====
+var array<FVG> fvgs = array.new<FVG>()
+
+bullFvg = low > high[2] and (low - high[2]) >= atrValue * fvgMinATR
+bearFvg = high < low[2] and (low[2] - high) >= atrValue * fvgMinATR
+fvgImpulse = math.abs(close[1] - open[1]) >= atrValue * fvgDispATR
+
+// 1) Create a new FVG when a 3-candle gap forms (boxes start invisible and are styled on the latest bar)
+if bullFvg or bearFvg
+    bool isB = bullFvg
+    float fLo = isB ? high[2] : high
+    float fHi = isB ? low : low[2]
+    FVG nf = FVG.new(fLo, fHi, bar_index - 2, 0, (fHi - fLo) / atrValue, fvgImpulse, true, isB, na, na, false, na)
+    if showFVG
+        color c0 = isB ? color.aqua : color.orange
+        nf.bx := box.new(bar_index - 2, fHi, bar_index + 1, fLo, border_color=color.new(c0, 100), bgcolor=color.new(c0, 100), extend=extend.right)
+        if showFvgLabels
+            nf.lb := label.new(bar_index + 3, (fLo + fHi) / 2, " ", style=label.style_label_left, color=color.new(color.gray, 100), textcolor=color.new(color.white, 100), size=size.tiny)
+    array.unshift(fvgs, nf)
+    while array.size(fvgs) > maxFvgs
+        FVG oldF = array.pop(fvgs)
+        box.delete(oldF.bx)
+        label.delete(oldF.lb)
+
+// 2) Update every FVG: mark filled when price closes through it, count taps, re-check validity
+int fi = 0
+while fi < array.size(fvgs)
+    FVG f = array.get(fvgs, fi)
+    if not f.filled
+        bool killed = f.isBull ? close < f.lo : close > f.hi
+        if killed
+            f.filled := true
+            f.valid := false
+            f.endBar := bar_index
+            if showFVG
+                box.set_right(f.bx, bar_index)
+                box.set_extend(f.bx, extend.none)
+        else
+            if bar_index > f.born + 2
+                bool tapped = f.isBull ? (low <= f.hi and low[1] >= f.hi) : (high >= f.lo and high[1] <= f.lo)
+                if tapped
+                    f.touches := f.touches + 1
+            int ageNow = bar_index - (f.born + 2)
+            f.valid := not fvgValidate or f_why(f, ageNow, f.isBull ? mtfBull : mtfBear) == "valid"
+    fi += 1
+
+// Zone touch references
+lowestRecent = ta.lowest(low, pbBars)
+highestRecent = ta.highest(high, pbBars)
+prox = atrValue * zoneProxATR
+
+// 3) Pick the starred (best valid, nearest to price) FVG per side, and find valid FVGs that price just tapped
+int primBullI = -1
+int primBearI = -1
+float bestBullDist = na
+float bestBearDist = na
+float fbTouchLo = na
+float fbTouchHi = na
+float fsTouchLo = na
+float fsTouchHi = na
+
+int ki = 0
+while ki < array.size(fvgs)
+    FVG g = array.get(fvgs, ki)
+    if g.valid and not g.filled
+        if g.isBull
+            float dB = math.max(0.0, close - g.hi)
+            if dB <= atrValue * fvgMaxDistATR and (na(bestBullDist) or dB < bestBullDist)
+                bestBullDist := dB
+                primBullI := ki
+            if na(fbTouchLo) and lowestRecent <= g.hi + prox and lowestRecent >= g.lo - prox
+                fbTouchLo := g.lo
+                fbTouchHi := g.hi
+        else
+            float dS = math.max(0.0, g.lo - close)
+            if dS <= atrValue * fvgMaxDistATR and (na(bestBearDist) or dS < bestBearDist)
+                bestBearDist := dS
+                primBearI := ki
+            if na(fsTouchLo) and highestRecent >= g.lo - prox and highestRecent <= g.hi + prox
+                fsTouchLo := g.lo
+                fsTouchHi := g.hi
+    ki += 1
+
+showBullSide = starSide != "Bearish (orange) only"
+showBearSide = starSide != "Bullish (blue) only"
+
+// 4) On the latest bar: style and label every FVG according to the chosen view
+if barstate.islast
+    int mi = 0
+    while mi < array.size(fvgs)
+        FVG h = array.get(fvgs, mi)
+        bool isPrim = (h.isBull and mi == primBullI) or (not h.isBull and mi == primBearI)
+        bool sideOk = h.isBull ? showBullSide : showBearSide
+        bool trendOkH = h.isBull ? mtfBull : mtfBear
+        int ageH = (h.filled ? h.endBar : bar_index) - (h.born + 2)
+        string why = f_why(h, ageH, trendOkH)
+        bool showIt = false
+        if sideOk
+            if fvgView == "Starred only"
+                showIt := isPrim
+            else if fvgView == "Valid only"
+                showIt := h.valid and not h.filled
+            else
+                showIt := h.filled ? showFilled : true
+        color baseC = h.isBull ? color.aqua : color.orange
+
+        if showFVG and not na(h.bx)
+            if showIt
+                if h.filled
+                    box.set_bgcolor(h.bx, color.new(color.gray, 94))
+                    box.set_border_color(h.bx, color.new(color.gray, 75))
+                    box.set_border_width(h.bx, 1)
+                else if isPrim
+                    box.set_bgcolor(h.bx, color.new(baseC, 65))
+                    box.set_border_color(h.bx, color.white)
+                    box.set_border_width(h.bx, 2)
+                else if h.valid
+                    box.set_bgcolor(h.bx, color.new(baseC, 82))
+                    box.set_border_color(h.bx, color.new(baseC, 35))
+                    box.set_border_width(h.bx, 1)
+                else
+                    box.set_bgcolor(h.bx, color.new(color.gray, 90))
+                    box.set_border_color(h.bx, color.new(color.gray, 65))
+                    box.set_border_width(h.bx, 1)
+            else
+                box.set_bgcolor(h.bx, color.new(baseC, 100))
+                box.set_border_color(h.bx, color.new(baseC, 100))
+
+        if showFVG and showFvgLabels and not na(h.lb)
+            if showIt
+                string arrow = h.isBull ? "▲" : "▼"
+                string detail = str.tostring(h.sz, "#.#") + " ATR | " + str.tostring(ageH) + " bars | taps " + str.tostring(h.touches)
+                string txt = h.filled ? "✖ FVG " + arrow + " filled | " + detail : isPrim ? "★ VALID FVG " + arrow + " | " + detail : h.valid ? "✔ VALID FVG " + arrow + " | " + detail : "✖ INVALID FVG " + arrow + " (" + why + ") | " + detail
+                label.set_xy(h.lb, h.filled ? h.endBar + 1 : bar_index + 3, (h.lo + h.hi) / 2)
+                label.set_text(h.lb, txt)
+                if h.filled
+                    label.set_color(h.lb, color.new(color.gray, 55))
+                    label.set_textcolor(h.lb, color.white)
+                else if isPrim
+                    label.set_color(h.lb, color.new(baseC, 10))
+                    label.set_textcolor(h.lb, color.black)
+                else if h.valid
+                    label.set_color(h.lb, color.new(baseC, 35))
+                    label.set_textcolor(h.lb, color.black)
+                else
+                    label.set_color(h.lb, color.new(color.gray, 35))
+                    label.set_textcolor(h.lb, color.white)
+            else
+                label.set_text(h.lb, " ")
+                label.set_color(h.lb, color.new(color.gray, 100))
+                label.set_textcolor(h.lb, color.new(color.white, 100))
+
+        mi += 1
+
+
+// Demand/supply swing-zone touches
+[dzLo, dzHi] = f_touch(dLo, dHi, lowestRecent, prox)
+[szLo, szHi] = f_touch(sLo, sHi, highestRecent, prox)
+
+demandTouch = not na(dzLo) or (useFVG and not na(fbTouchLo))
+supplyTouch = not na(szHi) or (useFVG and not na(fsTouchLo))
+
+float zoneLoLong = na
+float zoneHiLong = na
+if not na(dzLo)
+    zoneLoLong := dzLo
+    zoneHiLong := dzHi
+if useFVG and not na(fbTouchLo)
+    zoneLoLong := na(zoneLoLong) ? fbTouchLo : math.min(zoneLoLong, fbTouchLo)
+    zoneHiLong := na(zoneHiLong) ? fbTouchHi : math.max(zoneHiLong, fbTouchHi)
+
+float zoneLoShort = na
+float zoneHiShort = na
+if not na(szLo)
+    zoneLoShort := szLo
+    zoneHiShort := szHi
+if useFVG and not na(fsTouchLo)
+    zoneLoShort := na(zoneLoShort) ? fsTouchLo : math.min(zoneLoShort, fsTouchLo)
+    zoneHiShort := na(zoneHiShort) ? fsTouchHi : math.max(zoneHiShort, fsTouchHi)
+
+// ===== 13. ENTRY ENGINES =====
+bodySize = math.abs(close - open)
+
+touchedLong = ta.lowest(low[1], pbBars) <= emaFast[1] + atrValue[1] * touchBufferATR
+touchedShort = ta.highest(high[1], pbBars) >= emaFast[1] - atrValue[1] * touchBufferATR
+
+pullLongSig = usePullback and not (pbSkipAsia and curSess == 1) and trendLong and touchedLong and close > emaFast and close > open and close > high[1] and bodySize >= atrValue * minBodyATR and close - emaFast <= atrValue * maxExtATR
+pullShortSig = usePullback and not (pbSkipAsia and curSess == 1) and trendShort and touchedShort and close < emaFast and close < open and close < low[1] and bodySize >= atrValue * minBodyATR and emaFast - close <= atrValue * maxExtATR
+
+vwapCrossUp = ta.crossover(close, vwap)
+vwapCrossDn = ta.crossunder(close, vwap)
+
+vwapLongSig = not v11rNoVWAP and useVWAPReclaim and not (vwapSkipEve and barMin >= 1140) and trendLong and vwapCrossUp and close > open and bodySize >= atrValue * minBodyATR
+vwapShortSig = not v11rNoVWAP and useVWAPReclaim and not (vwapSkipEve and barMin >= 1140) and trendShort and vwapCrossDn and close < open and bodySize >= atrValue * minBodyATR
+
+// Zone/FVG retest: price tapped a demand zone / valid FVG in trend and closed back out of it
+zoneLongSig = useZoneRetest and not (zoneSkipEve and barMin >= 1140) and trendLong and demandTouch and not na(zoneHiLong) and close > open and close > zoneHiLong and bodySize >= atrValue * minBodyATR
+zoneShortSig = useZoneRetest and not (zoneSkipEve and barMin >= 1140) and trendShort and supplyTouch and not na(zoneLoShort) and close < open and close < zoneLoShort and bodySize >= atrValue * minBodyATR
+
+// Stronger entry candle: real body and a close near the extreme of the bar
+barRange = high - low
+candleOKL = not useStrongCandle or (barRange > 0 and bodySize >= atrValue * strongBodyATR and (close - low) >= barRange * closeFrac)
+candleOKS = not useStrongCandle or (barRange > 0 and bodySize >= atrValue * strongBodyATR and (high - close) >= barRange * closeFrac)
+
+longSigBase = (pullLongSig or vwapLongSig or zoneLongSig) and (not zoneFilter or demandTouch) and candleOKL
+shortSigBase = (pullShortSig or vwapShortSig or zoneShortSig) and (not zoneFilter or supplyTouch) and candleOKS
+
+// Counter-trend zone bounce (optional): price stretched from VWAP, taps a zone against the higher-timeframe trend, strong reversal candle
+bounceLongOn = bounceMode == "Longs only" or bounceMode == "Both"
+bounceShortOn = bounceMode == "Shorts only" or bounceMode == "Both"
+bounceLongSig = bounceLongOn and gateBear and adxValue <= bounceMaxAdx and demandTouch and not na(zoneHiLong) and close > open and close > high[1] and bodySize >= atrValue * bounceBodyATR and close > zoneHiLong and (vwap - close) >= atrValue * bounceStretchATR
+bounceShortSig = bounceShortOn and gateBull and adxValue <= bounceMaxAdx and supplyTouch and not na(zoneLoShort) and close < open and close < low[1] and bodySize >= atrValue * bounceBodyATR and close < zoneLoShort and (close - vwap) >= atrValue * bounceStretchATR
+
+// ===== 13b. SWEEP ENGINE (V9) =====
+// HTF draw on liquidity + HTF structure bias (order flow)
+[htfSH, htfSL, htfBias] = request.security(syminfo.tickerid, swHtfTF, f_htf(), lookahead=barmerge.lookahead_on)
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+float drawUp = na
+float drawDn = na
+if swUsePD and not na(pdh) and pdh > close
+    drawUp := na(drawUp) ? pdh : math.min(drawUp, pdh)
+if swUsePW and not na(pwh) and pwh > close
+    drawUp := na(drawUp) ? pwh : math.min(drawUp, pwh)
+if swUseHSW and not na(htfSH) and htfSH > close
+    drawUp := na(drawUp) ? htfSH : math.min(drawUp, htfSH)
+if swUsePD and not na(pdl) and pdl < close
+    drawDn := na(drawDn) ? pdl : math.max(drawDn, pdl)
+if swUsePW and not na(pwl) and pwl < close
+    drawDn := na(drawDn) ? pwl : math.max(drawDn, pwl)
+if swUseHSW and not na(htfSL) and htfSL < close
+    drawDn := na(drawDn) ? htfSL : math.max(drawDn, htfSL)
+
+// Session liquidity (Asia / London / New York highs and lows)
+var Sess liqA = Sess.new("Asia")
+var Sess liqL = Sess.new("London")
+var Sess liqN = Sess.new("NY")
+liqA.track(not na(time(timeframe.period, liqAsia, tz)), color.new(color.purple, 20))
+liqL.track(not na(time(timeframe.period, liqLon, tz)), color.new(color.aqua, 20))
+liqN.track(not na(time(timeframe.period, liqNY, tz)), color.new(color.orange, 20))
+[dSA, nSA] = liqA.sweep()
+[dSL, nSL] = liqL.sweep()
+[dSN, nSN] = liqN.sweep()
+
+int sweepDir = 0
+string sweepName = ""
+sweepDir := f_merge(sweepDir, dSA)
+sweepName := dSA != 0 ? f_add(sweepName, nSA) : sweepName
+sweepDir := f_merge(sweepDir, dSL)
+sweepName := dSL != 0 ? f_add(sweepName, nSL) : sweepName
+sweepDir := f_merge(sweepDir, dSN)
+sweepName := dSN != 0 ? f_add(sweepName, nSN) : sweepName
+if sweepDir == 2
+    sweepDir := 0
+
+// 5m structure and 5m FVGs (this chart)
+[ph5, pl5] = f_lastPivots(swLen5)
+ph5Changed = not na(ph5) and (na(ph5[1]) or ph5 != ph5[1])
+pl5Changed = not na(pl5) and (na(pl5[1]) or pl5 != pl5[1])
+swBullG = low > high[2]
+swBearG = high < low[2]
+h2b = high[2]
+l2b = low[2]
+
+// 1m candles inside this 5m candle
+[m1o, m1h, m1l, m1c, m1v] = request.security_lower_tf(syminfo.tickerid, "1", [open, high, low, close, volume])
+
+// V12: this 5m candle's 1m volume delta (close-location estimate, same formula as the sweep engine) and a 3-bar sum
+float m1Delta = 0.0
+int m1N = array.size(m1c)
+if m1N > 0
+    for q = 0 to m1N - 1
+        float qh = array.get(m1h, q)
+        float ql = array.get(m1l, q)
+        float qc = array.get(m1c, q)
+        m1Delta += nz(array.get(m1v, q)) * ((qc - ql) - (qh - qc)) / math.max(qh - ql, syminfo.mintick)
+delta3 = math.sum(m1Delta, 3)
+
+// Engine state: 0 wait sweep | 1 swept, wait 5m BOS | 2 BOS, wait POI tap | 3 tapped, wait 1m confirm
+var int swSt = 0
+var int swDir = 0
+var float swExt = na
+var string swNm = ""
+var float swBos = na
+var float swLeg = na
+var int swBars5 = 0
+var int swBosBar = na
+var float swFvgT = na
+var float swFvgB = na
+var float swObT = na
+var float swObB = na
+var float swBrkT = na
+var float swBrkB = na
+var float swIfT = na
+var float swIfB = na
+var float swBos1 = na
+var string swTapNm = ""
+var int swTapN = 0
+var float swTapExt = na
+var float swCvdT = 0.0
+var float lastUpH = na
+var float lastUpL = na
+var float lastDnH = na
+var float lastDnL = na
+// rolling 1m history (carried across 5m bars)
+var float p1h = na
+var float p1l = na
+var float p1o = na
+var float p1c = na
+var float p2h = na
+var float p2l = na
+var float m1PH = na
+var float m1PL = na
+var array<float> rH = array.new<float>()
+var array<float> rL = array.new<float>()
+
+bool sweepLongSig = false
+bool sweepShortSig = false
+string swLabel = ""
+float swStopDist = na
+
+if useSweep
+    // Stage 1: after the sweep, wait for a 5m close through the last 5m swing (with displacement)
+    if swSt == 1
+        if (swDir == 1 and low < swExt) or (swDir == -1 and high > swExt)
+            swExt := swDir == 1 ? low : high
+            swLeg := swDir == 1 ? high : low
+        swLeg := swDir == 1 ? math.max(swLeg, high) : math.min(swLeg, low)
+        swBars5 += 1
+        if swDir == 1 and ph5Changed
+            swBos := ph5
+        if swDir == -1 and pl5Changed
+            swBos := pl5
+        if swDir == 1 and swBullG
+            swFvgT := low
+            swFvgB := h2b
+        if swDir == -1 and swBearG
+            swFvgT := l2b
+            swFvgB := high
+        bool bosHit = not na(swBos) and (swDir == 1 ? close > swBos : close < swBos)
+        float bodyDir = swDir == 1 ? close - open : open - close
+        bool dispOK = swDispMult == 0 or bodyDir >= swDispMult * atrValue
+        if bosHit and dispOK
+            swSt := 2
+            swBars5 := 0
+            swBosBar := bar_index
+            swObT := swDir == 1 ? lastDnH : lastUpH
+            swObB := swDir == 1 ? lastDnL : lastUpL
+            swIfT := na
+            swIfB := na
+            if swDir == 1 and not na(swBrkT) and close <= swBrkT
+                swBrkT := na
+                swBrkB := na
+            if swDir == -1 and not na(swBrkB) and close >= swBrkB
+                swBrkT := na
+                swBrkB := na
+            if swShowMarks
+                color cc = swDir == 1 ? color.lime : color.red
+                line.new(bar_index - 4, swBos, bar_index, swBos, color=cc, width=2)
+                label.new(bar_index, swBos, "5m BOS", style=label.style_none, textcolor=cc, size=size.small)
+                if swUseFVGp and not na(swFvgT)
+                    box.new(bar_index, swFvgT, bar_index + 12, swFvgB, border_color=na, bgcolor=color.new(cc, 80), text="FVG", text_color=cc, text_size=size.tiny)
+                if swUseOB and not na(swObT)
+                    box.new(bar_index, swObT, bar_index + 12, swObB, border_color=na, bgcolor=color.new(color.blue, 82), text="OB", text_color=color.blue, text_size=size.tiny)
+                if swUseBRK and not na(swBrkT)
+                    box.new(bar_index, swBrkT, bar_index + 12, swBrkB, border_color=na, bgcolor=color.new(color.orange, 82), text="BRK", text_color=color.orange, text_size=size.tiny)
+        else if swBars5 > swMaxWait5 * 2
+            swSt := 0
+
+    // Stages 2 and 3: walk through the 1m candles of this 5m candle
+    bool fired = false
+    string confNm = ""
+    int n1 = array.size(m1c)
+    if n1 > 0
+        for k = 0 to n1 - 1
+            float o1 = array.get(m1o, k)
+            float h1 = array.get(m1h, k)
+            float l1 = array.get(m1l, k)
+            float c1 = array.get(m1c, k)
+            float v1 = nz(array.get(m1v, k))
+            float d1 = v1 * ((c1 - l1) - (h1 - c1)) / math.max(h1 - l1, syminfo.mintick)
+            // 1m swing points
+            array.push(rH, h1)
+            array.push(rL, l1)
+            if array.size(rH) > 2 * swLen1 + 1
+                array.shift(rH)
+                array.shift(rL)
+            bool newPH = false
+            bool newPL = false
+            if array.size(rH) == 2 * swLen1 + 1
+                float midH = array.get(rH, swLen1)
+                float midL = array.get(rL, swLen1)
+                if midH == array.max(rH)
+                    m1PH := midH
+                    newPH := true
+                if midL == array.min(rL)
+                    m1PL := midL
+                    newPL := true
+            bool bearG1 = not na(p2l) and h1 < p2l
+            bool bullG1 = not na(p2h) and l1 > p2h
+
+            if swSt >= 2 and not fired and bar_index > swBosBar
+                if (swDir == 1 and l1 < swExt) or (swDir == -1 and h1 > swExt)
+                    swSt := 0
+                else
+                    // opposing 1m FVGs during the pullback (inverse FVG candidates)
+                    if swDir == 1 and bearG1
+                        swIfT := p2l
+                        swIfB := h1
+                    if swDir == -1 and bullG1
+                        swIfT := l1
+                        swIfB := p2h
+                    bool tappedNow = false
+                    if swSt == 2
+                        swLeg := swDir == 1 ? math.max(swLeg, h1) : math.min(swLeg, l1)
+                        if not na(swIfT) and ((swDir == 1 and c1 > swIfT) or (swDir == -1 and c1 < swIfB))
+                            swIfT := na
+                            swIfB := na
+                        float eqv = (swExt + swLeg) / 2
+                        string nm = ""
+                        if swUseFVGp and f_ovl(swFvgT, swFvgB, h1, l1) and f_pd(swFvgT, swFvgB, eqv, swDir)
+                            nm := f_add(nm, "FVG")
+                        if swUseOB and f_ovl(swObT, swObB, h1, l1) and f_pd(swObT, swObB, eqv, swDir)
+                            nm := f_add(nm, "OB")
+                        if swUseBRK and f_ovl(swBrkT, swBrkB, h1, l1) and f_pd(swBrkT, swBrkB, eqv, swDir)
+                            nm := f_add(nm, "BRK")
+                        if swUseEQ and (swDir == 1 ? l1 <= eqv : h1 >= eqv)
+                            nm := f_add(nm, "EQ")
+                        if nm != ""
+                            swSt := 3
+                            swTapNm := nm
+                            swTapN := 0
+                            swTapExt := swDir == 1 ? l1 : h1
+                            swCvdT := d1
+                            swBos1 := swDir == 1 ? m1PH : m1PL
+                            tappedNow := true
+                    if swSt == 3 and not tappedNow
+                        swTapN += 1
+                        swTapExt := swDir == 1 ? math.min(swTapExt, l1) : math.max(swTapExt, h1)
+                        swCvdT += d1
+                        if swDir == 1 and newPH
+                            swBos1 := m1PH
+                        if swDir == -1 and newPL
+                            swBos1 := m1PL
+                        float rng1 = na(p1h) ? 0.0 : p1h - p1l
+                        bool cIF = swUseIFVG and not na(swIfT) and (swDir == 1 ? c1 > swIfT : c1 < swIfB)
+                        bool cB = swUseBOS1 and not na(swBos1) and not na(p1c) and (swDir == 1 ? (c1 > swBos1 and p1c <= swBos1) : (c1 < swBos1 and p1c >= swBos1))
+                        bool c79 = swUse79 and rng1 > 0 and (swDir == 1 ? (c1 > o1 and p1c < p1o and c1 >= p1l + swExt79 * rng1) : (c1 < o1 and p1c > p1o and c1 <= p1h - swExt79 * rng1))
+                        string cn = cIF ? "IFVG" : cB ? "BOS" : c79 ? "79%" : ""
+                        if cn != ""
+                            bool flowOK = not swUseDelta or v1 <= 0 or (swDir == 1 ? (swCvdT > 0 and d1 > 0) : (swCvdT < 0 and d1 < 0))
+                            if flowOK
+                                fired := true
+                                confNm := cn
+                        if not fired and swTapN > swMaxWait1
+                            swSt := 2
+            // roll 1m history
+            p2h := p1h
+            p2l := p1l
+            p1h := h1
+            p1l := l1
+            p1o := o1
+            p1c := c1
+
+    // Confirmed on the 1m: build the trade (fills at this 5m candle's close)
+    if fired and swSt == 3
+        float slPx = (swSLMode == "Sweep extreme" ? swExt : swTapExt) - swDir * swBufATR * atrValue
+        float dist = swDir == 1 ? close - slPx : slPx - close
+        if dist > 0
+            dist := math.max(dist, swMinStopATR * atrValue)
+            float drw = swDir == 1 ? drawUp : drawDn
+            bool roomOK = not swUseDraw or (not na(drw) and math.abs(drw - close) >= dist * swMinRoom)
+            if roomOK
+                sweepLongSig := swDir == 1
+                sweepShortSig := swDir == -1
+                swLabel := "Sweep " + swTapNm + " > " + confNm
+                swStopDist := dist
+            else
+                swSt := 0
+        else
+            swSt := 0
+
+    // Stage 2/3 bookkeeping on the 5m candle
+    if swSt == 2 and bar_index > swBosBar
+        if swDir == 1 and swBullG
+            swFvgT := low
+            swFvgB := h2b
+        if swDir == -1 and swBearG
+            swFvgT := l2b
+            swFvgB := high
+    if (swSt == 2 or swSt == 3) and bar_index > swBosBar
+        swBars5 += 1
+        if swBars5 > swMaxWait5
+            swSt := 0
+
+    // New session sweep starts a setup (only with the HTF order flow, when flat)
+    if sweepDir != 0 and strategy.position_size == 0
+        bool biasOK = not swUseBias or htfBias == sweepDir
+        if biasOK and (swSt == 0 or sweepDir != swDir)
+            swSt := 1
+            swDir := sweepDir
+            swExt := swDir == 1 ? low : high
+            swLeg := swDir == 1 ? high : low
+            swNm := sweepName
+            swBos := swDir == 1 ? ph5 : pl5
+            swBrkT := swDir == 1 ? lastUpH : lastDnH
+            swBrkB := swDir == 1 ? lastUpL : lastDnL
+            swFvgT := na
+            swFvgB := na
+            swObT := na
+            swObB := na
+            swIfT := na
+            swIfB := na
+            swBars5 := 0
+            if swShowMarks
+                label.new(bar_index, swDir == 1 ? low : high, "Sweep " + sweepName, style=swDir == 1 ? label.style_label_up : label.style_label_down, color=swDir == 1 ? color.teal : color.maroon, textcolor=color.white, size=size.tiny)
+        else if swSt == 1 and sweepDir == swDir
+            swNm := f_add(swNm, sweepName)
+
+// Last up / down 5m candles (order blocks and breakers), updated after this bar is used
+if close > open
+    lastUpH := high
+    lastUpL := low
+else if close < open
+    lastDnH := high
+    lastDnL := low
+
+swStateTxt = not useSweep ? "off" : swSt == 0 ? "waiting for a session sweep" : swSt == 1 ? "swept " + swNm + " - wait 5m BOS" : swSt == 2 ? "5m BOS - wait POI tap" : "POI " + swTapNm + " - wait 1m confirm"
+
+// ===== 13c. V12 ENTRY MODULES (closed 5m bars and closed 1m intrabars only) =====
+v12MinStop = close * minStopPct / 100
+
+// --- Module A: VWAP band mean reversion, Balanced regime only ---
+mrWinOK = (mrUseNY and not na(time(timeframe.period, mrSessNY, tz))) or (mrUseAsia and not na(time(timeframe.period, mrSessAsia, tz)))
+var bool mrBrokeDn = false
+var bool mrBrokeUp = false
+var int mrSessTrades = 0
+if newSession
+    mrBrokeDn := false
+    mrBrokeUp := false
+    mrSessTrades := 0
+// A close beyond the cut-off band marks a trend day: no more fades against it this session
+if vwapBars >= mrMinBars and vwapSd > 0
+    if close < vwap - mrBandBreak * vwapSd
+        mrBrokeDn := true
+    if close > vwap + mrBandBreak * vwapSd
+        mrBrokeUp := true
+// Tag of the band within the last 3 bars, RSI exhausted and turning, reversal candle back inside the band, no band walk,
+// no fresh squeeze release (expansion), stop beyond the 3-bar extreme, target at VWAP (or as set), at least the min R
+f_mr() =>
+    float rsi = ta.rsi(close, mrRsiLen)
+    float rsiLo3 = ta.lowest(rsi, 3)
+    float rsiHi3 = ta.highest(rsi, 3)
+    float lo3 = ta.lowest(low, 3)
+    float hi3 = ta.highest(high, 3)
+    float upIn = vwap + mrBandIn * vwapSd
+    float dnIn = vwap - mrBandIn * vwapSd
+    bool tagL = low <= dnIn or low[1] <= dnIn[1] or low[2] <= dnIn[2]
+    bool tagS = high >= upIn or high[1] >= upIn[1] or high[2] >= upIn[2]
+    float walkL = math.sum(close < dnIn ? 1 : 0, 6)
+    float walkS = math.sum(close > upIn ? 1 : 0, 6)
+    float stopL = math.max(close - (lo3 - mrStopBufATR * atrValue), math.max(mrMinStopATR * atrValue, v12MinStop))
+    float stopS = math.max((hi3 + mrStopBufATR * atrValue) - close, math.max(mrMinStopATR * atrValue, v12MinStop))
+    float tpL = math.min(mrTarget == "Fixed R" ? mrFixedR * stopL : (mrTarget == "VWAP" ? vwap : vwap - 0.5 * vwapSd) - close, mrMaxR * stopL)
+    float tpS = math.min(mrTarget == "Fixed R" ? mrFixedR * stopS : close - (mrTarget == "VWAP" ? vwap : vwap + 0.5 * vwapSd), mrMaxR * stopS)
+    bool base = mrOnE and mrWinOK and vwapBars >= mrMinBars and vwapSd > 0 and adxValue <= mrMaxAdx and (regime == 0 or regime == 2) and not rgSqzFired and mrSessTrades < mrMaxPerSess
+    bool sigL = base and not mrBrokeDn and tagL and rsiLo3 <= mrRsiOS and rsi > rsi[1] and close > open and close > dnIn and close < vwap and bodySize >= mrBodyATR * atrValue and walkL < mrWalkMax and (not mrNeedZone or demandTouch) and (not mrNeedDelta or m1Delta > 0) and stopL <= mrMaxStopATR * atrValue and tpL >= mrMinR * stopL
+    bool sigS = base and not mrBrokeUp and tagS and rsiHi3 >= mrRsiOB and rsi < rsi[1] and close < open and close < upIn and close > vwap and bodySize >= mrBodyATR * atrValue and walkS < mrWalkMax and (not mrNeedZone or supplyTouch) and (not mrNeedDelta or m1Delta < 0) and stopS <= mrMaxStopATR * atrValue and tpS >= mrMinR * stopS
+    [sigL, sigS, stopL, stopS, tpL, tpS, upIn, dnIn]
+[mrLongSig, mrShortSig, mrStopL, mrStopS, mrTpL, mrTpS, mrUpIn, mrDnIn] = f_mr()
+mrLblL = "MR VWAP-" + str.tostring(mrBandIn, "#.#") + "SD" + (demandTouch ? " Zone" : "")
+mrLblS = "MR VWAP+" + str.tostring(mrBandIn, "#.#") + "SD" + (supplyTouch ? " Zone" : "")
+
+// --- Module B: NY opening range breakout / failed breakout (one trade per day) ---
+inOrbR = not na(time(timeframe.period, orbSess, tz))
+inOrbT = not na(time(timeframe.period, orbTradeSess, tz))
+var float orH = na
+var float orL = na
+var bool orReady = false
+var bool orTraded = false
+var float orSwHi = na
+var float orSwLo = na
+if dayRoll
+    orReady := false
+if inOrbR and not inOrbR[1]
+    orH := high
+    orL := low
+    orReady := false
+    orTraded := false
+    orSwHi := na
+    orSwLo := na
+else if inOrbR
+    orH := math.max(orH, high)
+    orL := math.min(orL, low)
+if not inOrbR and inOrbR[1] and not na(orH)
+    orReady := true
+orActive = orbOnE and orReady and inOrbT and not orTraded
+if orActive and high > orH
+    orSwHi := na(orSwHi) ? high : math.max(orSwHi, high)
+if orActive and low < orL
+    orSwLo := na(orSwLo) ? low : math.min(orSwLo, low)
+// Breakout: first 5m close beyond the range with a displacement body, delta and 60m gate agreeing; stop at the range
+// mid (or far side), target orbRR. Failed breakout: price traded beyond the range, then a rejection candle closes back
+// inside; stop beyond the sweep extreme, target the range mid (or far side), at least the min R.
+f_orb() =>
+    float mid = (orH + orL) / 2
+    float w = orH - orL
+    bool rangeOK = not na(orH) and w >= orbMinATR * atrValue and w <= orbMaxATR * atrValue
+    float buf = orbBufATR * atrValue
+    bool brkOn = orbMode != "Failed breakout only"
+    bool fadeOn = orbMode != "Breakout only"
+    float minD = math.max(0.5 * atrValue, v12MinStop)
+    float stopBL = math.max(close - (orbStopMode == "Range mid" ? mid : orL) + orbStopBufATR * atrValue, minD)
+    float stopBS = math.max((orbStopMode == "Range mid" ? mid : orH) + orbStopBufATR * atrValue - close, minD)
+    float stopFL = math.max(close - (nz(orSwLo, low) - orbStopBufATR * atrValue), minD)
+    float stopFS = math.max(nz(orSwHi, high) + orbStopBufATR * atrValue - close, minD)
+    float tpFL = math.min((orbFadeTgt == "Far side" ? orH : mid) - close, orbFadeMaxR * stopFL)
+    float tpFS = math.min(close - (orbFadeTgt == "Far side" ? orL : mid), orbFadeMaxR * stopFS)
+    bool brkL = orActive and rangeOK and brkOn and close > orH + buf and close[1] <= orH + buf and close - open >= orbDispATR * atrValue and (not orbNeedDelta or m1Delta > 0) and regime != 3 and (not orbNeedGate or gateBull) and stopBL <= orbMaxStopATR * atrValue
+    bool brkS = orActive and rangeOK and brkOn and close < orL - buf and close[1] >= orL - buf and open - close >= orbDispATR * atrValue and (not orbNeedDelta or m1Delta < 0) and regime != 3 and (not orbNeedGate or gateBear) and stopBS <= orbMaxStopATR * atrValue
+    bool fadeL = orActive and rangeOK and fadeOn and not na(orSwLo) and close > orL and close < orH and close > open and close - open >= orbFadeBodyATR * atrValue and (not orbNeedDelta or m1Delta > 0) and (not orbFadeNeedBal or regime == 0 or regime == 2) and tpFL >= orbFadeMinR * stopFL
+    bool fadeS = orActive and rangeOK and fadeOn and not na(orSwHi) and close < orH and close > orL and close < open and open - close >= orbFadeBodyATR * atrValue and (not orbNeedDelta or m1Delta < 0) and (not orbFadeNeedBal or regime == 0 or regime == 2) and tpFS >= orbFadeMinR * stopFS
+    [brkL or fadeL, brkS or fadeS, brkL ? stopBL : stopFL, brkS ? stopBS : stopFS, brkL ? orbRR * stopBL : tpFL, brkS ? orbRR * stopBS : tpFS, brkL, brkS]
+[orbLongSig, orbShortSig, orbStopL, orbStopS, orbTpL, orbTpS, orbBrkL, orbBrkS] = f_orb()
+orbLblL = orbBrkL ? "ORB Break" : "ORB Fade"
+orbLblS = orbBrkS ? "ORB Break" : "ORB Fade"
+
+isBounceL = bounceLongSig
+isBounceS = bounceShortSig
+
+// Sweep trades only when no V8.2 signal fires on the same candle (keeps V8.2 behaviour identical)
+isSweepL = sweepLongSig and not (longSigBase or bounceLongSig)
+isSweepS = sweepShortSig and not (shortSigBase or bounceShortSig)
+
+// V12 modules only trade when every V11 engine is silent in both directions (keeps V11.0r behaviour identical)
+v11L = longSigBase or bounceLongSig or isSweepL
+v11S = shortSigBase or bounceShortSig or isSweepS
+v12Quiet = not v11L and not v11S
+isOrbL = orbLongSig and v12Quiet
+isOrbS = orbShortSig and v12Quiet and not isOrbL
+isMrL = mrLongSig and v12Quiet and not isOrbL and not isOrbS
+isMrS = mrShortSig and v12Quiet and not isOrbL and not isOrbS and not isMrL
+
+longSig = v11L or isOrbL or isMrL
+shortSig = v11S or isOrbS or isMrS
+
+longLabel = isMrL ? mrLblL : isOrbL ? orbLblL : isSweepL ? swLabel : bounceLongSig ? "Bounce" : f_label(pullLongSig, vwapLongSig, zoneLongSig)
+shortLabel = isMrS ? mrLblS : isOrbS ? orbLblS : isSweepS ? swLabel : bounceShortSig ? "Bounce" : f_label(pullShortSig, vwapShortSig, zoneShortSig)
+mixedL = str.contains(longLabel, " + ")
+mixedS = str.contains(shortLabel, " + ")
+// A-grade setups (allowed after a losing trade leaves the day red)
+aGradeL = isSweepL or mixedL or (isMrL and demandTouch) or (isOrbL and regime == 1) or ((longSigBase or bounceLongSig) and regime == 1 and htfBias == 1)
+aGradeS = isSweepS or mixedS or (isMrS and supplyTouch) or (isOrbS and regime == 1) or ((shortSigBase or bounceShortSig) and regime == 1 and htfBias == -1)
+
+// ===== 13d. LUCID TRACKER STATE (moved up from section 18 in V12 so the sizing gates can use it; same values) =====
+var float lucInit = strategy.initial_capital
+var float lucEodPeak = strategy.initial_capital
+var float lucDayStart = strategy.initial_capital
+var float lucBestDay = 0.0
+var int lucDays100 = 0
+var float lucPaid = 0.0
+var int lucPayDays = 0
+var int lucPayCount = 0
+var float lucCycleBase = strategy.initial_capital
+var float lucPeak = strategy.initial_capital
+var bool lucStarted = false
+var int lucTDays = 0
+var bool lucSprintOff = false
+var bool lucPassed = false
+// Account Start: everything the tracker measures restarts here, so it follows the real account from its first session
+lucStartNow = not lucStarted and time >= lucStartT
+if lucStartNow
+    lucStarted := true
+    lucInit := strategy.equity
+    lucEodPeak := strategy.equity
+    lucDayStart := strategy.equity
+    lucBestDay := 0.0
+    lucDays100 := 0
+    lucPaid := 0.0
+    lucPayDays := 0
+    lucPayCount := 0
+    lucCycleBase := strategy.equity
+    lucPeak := strategy.equity
+    lucTDays := 0
+    lucSprintOff := false
+    lucPassed := false
+    // V11.0r sync: start the tracker from the real account's numbers (profit, highest EOD profit, best day, days done)
+    lucInit := strategy.equity - lucSyncProfit
+    lucEodPeak := math.max(strategy.equity, lucInit + lucSyncPeak)
+    lucPeak := math.max(strategy.equity, lucInit + lucSyncPeak)
+    lucCycleBase := lucInit
+    lucBestDay := lucSyncBest
+    lucTDays := lucSyncDays
+lucSimPay = lucidOn and lucPhase == "Funded" and lucPayOn
+if dayRoll and not barstate.isfirst
+    float closedDay = strategy.equity - lucDayStart
+    lucBestDay := math.max(lucBestDay, closedDay)
+    if closedDay >= 100
+        lucDays100 += 1
+        lucPayDays += 1
+    float vBal = strategy.equity - lucPaid
+    lucEodPeak := math.max(lucEodPeak, vBal)
+    // Simulated payout: money leaves the account, so the room above the floor shrinks like it will for real
+    if lucSimPay and lucPayDays >= 5 and vBal - lucCycleBase > 0 and vBal - lucInit > 0
+        float amt = math.min(0.5 * (vBal - lucInit), lucPayMax)
+        if amt >= 500
+            lucPaid += amt
+            lucPayCount += 1
+            lucPayDays := 0
+            lucCycleBase := vBal - amt
+    if lucStarted and not lucStartNow
+        lucTDays += 1
+    lucDayStart := strategy.equity
+lucPeak := math.max(lucPeak, strategy.equity)
+lucBal = strategy.equity - lucPaid
+lucFloor = lucLockAt > 0 and (lucPaid > 0 or lucEodPeak - lucMaxLoss >= lucInit + lucLockAt) ? lucInit + lucLockAt : lucEodPeak - lucMaxLoss
+lucStop = lucidOn and lucBal - lucFloor <= lucBuffer
+lucContracts = strategy.equity - lucInit >= lucStepUp and (lucDownUsd == 0 or lucPeak - strategy.equity < lucDownUsd) ? lucMaxC : lucBaseC
+
+// V12: after Account Start the % risk gate, the daily loss % and the drawdown guard use the account's own balance
+// and peak instead of the backtest's whole equity history (which differs between the chart and the alert copy)
+v12AnchorNow = v12AnchorE and lucidOn and lucStarted
+acctEq = v12AnchorNow ? strategy.initial_capital + (strategy.equity - lucInit) : strategy.equity
+
+// ===== 14. STOP LOSS, TAKE PROFIT, COST GATE AND SIZING =====
+pointValue = syminfo.pointvalue > 0 ? syminfo.pointvalue : 1.0
+atrStopDist = atrValue * stopAtrMult
+minStopAbs = close * minStopPct / 100
+
+// Long side
+structLowN = ta.lowest(low, structLookback)
+float slBaseL = structLowN
+if not na(zoneLoLong)
+    slBaseL := math.min(slBaseL, zoneLoLong)
+structDistL = close - (slBaseL - atrValue * structBufferATR)
+float rawStopL = stopMode == "Structure" ? math.max(math.min(structDistL, atrValue * maxStopATR), atrValue * minStopATR) : atrStopDist
+stopDistL = isMrL ? mrStopL : isOrbL ? orbStopL : isSweepL ? math.max(swStopDist, minStopAbs) : math.max(rawStopL, minStopAbs)
+
+float tpDistL = isMrL ? mrTpL : isOrbL ? orbTpL : stopDistL * (isSweepL ? swRR : rewardRisk)
+if tpMode == "Next Zone" and not isSweepL and not isMrL and not isOrbL
+    float minPxL = close + stopDistL * minTpR + atrValue * tpBufferATR
+    float lvl1L = f_minAbove(sLo, swHi, minPxL)
+    float lvl2L = useFVG ? f_fvgAbove(fvgs, minPxL) : na
+    float lvlL = na(lvl1L) ? lvl2L : (na(lvl2L) ? lvl1L : math.min(lvl1L, lvl2L))
+    if not na(lvlL)
+        tpDistL := math.min(lvlL - atrValue * tpBufferATR - close, stopDistL * maxTpR)
+
+if isBounceL
+    tpDistL := stopDistL * bounceRR
+if isSweepL and swTpToDraw and not na(drawUp) and drawUp - close - atrValue * 0.1 > tpDistL
+    tpDistL := drawUp - close - atrValue * 0.1
+
+// Short side
+structHighN = ta.highest(high, structLookback)
+float slBaseS = structHighN
+if not na(zoneHiShort)
+    slBaseS := math.max(slBaseS, zoneHiShort)
+structDistS = (slBaseS + atrValue * structBufferATR) - close
+float rawStopS = stopMode == "Structure" ? math.max(math.min(structDistS, atrValue * maxStopATR), atrValue * minStopATR) : atrStopDist
+stopDistS = isMrS ? mrStopS : isOrbS ? orbStopS : isSweepS ? math.max(swStopDist, minStopAbs) : math.max(rawStopS, minStopAbs)
+
+float tpDistS = isMrS ? mrTpS : isOrbS ? orbTpS : stopDistS * (isSweepS ? swRR : rewardRisk)
+if tpMode == "Next Zone" and not isSweepS and not isMrS and not isOrbS
+    float maxPxS = close - stopDistS * minTpR - atrValue * tpBufferATR
+    float lvl1S = f_maxBelow(dHi, swLo, maxPxS)
+    float lvl2S = useFVG ? f_fvgBelow(fvgs, maxPxS) : na
+    float lvlS = na(lvl1S) ? lvl2S : (na(lvl2S) ? lvl1S : math.max(lvl1S, lvl2S))
+    if not na(lvlS)
+        tpDistS := math.min(close - (lvlS + atrValue * tpBufferATR), stopDistS * maxTpR)
+
+if isBounceS
+    tpDistS := stopDistS * bounceRR
+if isSweepS and swTpToDraw and not na(drawDn) and close - drawDn - atrValue * 0.1 > tpDistS
+    tpDistS := close - drawDn - atrValue * 0.1
+
+estRoundTripPct = close > 0 ? feePct * 2 + syminfo.mintick * slipTicks * 2 / close * 100 : 100.0
+costOKL = close > 0 and tpDistL / close * 100 >= estRoundTripPct * costMultiple
+costOKS = close > 0 and tpDistS / close * 100 >= estRoundTripPct * costMultiple
+
+var float eqPeak = strategy.initial_capital
+eqPeak := math.max(eqPeak, strategy.equity)
+acctPeak = v12AnchorNow ? strategy.initial_capital + (lucPeak - lucInit) : eqPeak
+ddNowPct = acctPeak > 0 ? (acctPeak - acctEq) / acctPeak * 100 : 0.0
+ddMult = ddGuardPct > 0 and ddNowPct >= ddGuardPct ? ddGuardMult : 1.0
+sessRisk = curSess == 1 ? riskMultAsia : curSess == 2 ? riskMultLondon : riskMultNY
+riskCashL = acctEq * riskPct / 100 * ddMult * sessRisk * (isBounceL ? bounceRiskMult : 1.0) * (isSweepL ? swRiskMult : 1.0)
+riskCashS = acctEq * riskPct / 100 * ddMult * sessRisk * (isBounceS ? bounceRiskMult : 1.0) * (isSweepS ? swRiskMult : 1.0)
+costPerUnit = close * pointValue * (feePct / 100) * 2 + syminfo.mintick * slipTicks * pointValue * 2
+// V12: round-trip cost of one contract in $ (commission both sides + slippage both sides), for the guard's math
+rtCostPM = 2 * gdCommSide + 2 * slipTicks * syminfo.mintick * pointValue
+maxQty = close > 0 ? acctEq * maxExposurePct / 100 / (close * pointValue) : 0.0
+
+riskPerUnitL = stopDistL * pointValue + costPerUnit
+riskPerUnitS = stopDistS * pointValue + costPerUnit
+rawQtyL = riskPerUnitL > 0 ? riskCashL / riskPerUnitL : 0.0
+rawQtyS = riskPerUnitS > 0 ? riskCashS / riskPerUnitS : 0.0
+orderQtyL = math.floor(math.min(rawQtyL, maxQty) / qtyStep) * qtyStep
+orderQtyS = math.floor(math.min(rawQtyS, maxQty) / qtyStep) * qtyStep
+
+sessCap = curSess == 1 ? capAsia : curSess == 2 ? capLondon : maxTradesPerDay
+dailyCap = sessCap + (adxValue >= strongAdx ? bonusTrades : 0)
+
+enoughData = not na(emaSlow) and not na(atrValue) and not na(adxValue) and not na(t1Fast) and not na(t1Slow) and not na(t2Fast) and not na(t2Slow) and not na(cFast) and not na(cSlow)
+dlBase = v12AnchorNow ? strategy.initial_capital + (nz(dayStartEquity, strategy.equity) - lucInit) : nz(dayStartEquity, strategy.equity)
+dailyLossHit = not na(dayStartEquity) and (v12AnchorNow ? strategy.equity - dayStartEquity <= -dlBase * maxDailyLossPct / 100 : strategy.equity <= dayStartEquity * (1 - maxDailyLossPct / 100))
+
+// ===== 15. TRADE STATE =====
+var int dir = 0
+var float entryPx = na
+var float activeStop = na
+var float activeTp = na
+var int entryBar = na
+var int signalBar = na
+var float mfe = 0.0
+var float hiSince = na
+var float loSince = na
+var int lastExitBar = na
+var bool lastExitLoss = false
+var float liveStop = na
+var float liveTP = na
+var int lastEntrySess = 0
+var bool lastEntryBounce = false
+
+if strategy.position_size != 0 and dir == 0
+    dir := strategy.position_size > 0 ? 1 : -1
+    entryPx := strategy.position_avg_price
+    entryBar := na(signalBar) ? bar_index : signalBar
+    mfe := 0.0
+    hiSince := entryPx
+    loSince := entryPx
+
+if strategy.position_size != 0 and dir != 0 and not na(entryBar) and bar_index > entryBar
+    if dir == 1
+        hiSince := math.max(hiSince, high)
+        mfe := math.max(mfe, hiSince - entryPx)
+    else
+        loSince := math.min(loSince, low)
+        mfe := math.max(mfe, entryPx - loSince)
+
+if strategy.position_size == 0 and dir != 0
+    dir := 0
+    entryPx := na
+    activeStop := na
+    activeTp := na
+    mfe := 0.0
+    hiSince := na
+    loSince := na
+    liveStop := na
+    liveTP := na
+
+// ===== 16. CLOSED TRADE AUDIT =====
+var int observedClosed = 0
+var float lastNet = 0.0
+var int longTrades = 0
+var int shortTrades = 0
+var int longWins = 0
+var int shortWins = 0
+var float longPnl = 0.0
+var float shortPnl = 0.0
+var float longGrossWin = 0.0
+var float longGrossLoss = 0.0
+var float shortGrossWin = 0.0
+var float shortGrossLoss = 0.0
+var array<int> sT = array.new<int>(4, 0)
+var array<int> sW = array.new<int>(4, 0)
+var array<float> sGW = array.new<float>(4, 0.0)
+var array<float> sGL = array.new<float>(4, 0.0)
+var int bnT = 0
+var int bnW = 0
+var float bnGW = 0.0
+var float bnGL = 0.0
+var array<float> kRs = array.new<float>()
+
+if strategy.closedtrades > observedClosed
+    newCount = strategy.closedtrades - observedClosed
+    perTrade = (strategy.netprofit - lastNet) / newCount
+    for i = observedClosed to strategy.closedtrades - 1
+        lastExitBar := strategy.closedtrades.exit_bar_index(i)
+        lastExitLoss := perTrade < 0
+        lossStreak := perTrade < 0 ? lossStreak + 1 : 0
+        // V12: the rolling R-multiples for the Kelly sizing
+        if gdLastRisk > 0
+            array.push(kRs, perTrade / gdLastRisk)
+            if array.size(kRs) > kLook
+                array.shift(kRs)
+        int ss = lastEntrySess
+        array.set(sT, ss, array.get(sT, ss) + 1)
+        if perTrade > 0
+            array.set(sW, ss, array.get(sW, ss) + 1)
+            array.set(sGW, ss, array.get(sGW, ss) + perTrade)
+        else
+            array.set(sGL, ss, array.get(sGL, ss) - perTrade)
+        if lastEntryBounce
+            bnT += 1
+            if perTrade > 0
+                bnW += 1
+                bnGW += perTrade
+            else
+                bnGL += -perTrade
+        if str.contains(strategy.closedtrades.entry_id(i), "Long")
+            longTrades += 1
+            longPnl += perTrade
+            if perTrade > 0
+                longWins += 1
+                longGrossWin += perTrade
+            else
+                longGrossLoss += -perTrade
+        else
+            shortTrades += 1
+            shortPnl += perTrade
+            if perTrade > 0
+                shortWins += 1
+                shortGrossWin += perTrade
+            else
+                shortGrossLoss += -perTrade
+    observedClosed := strategy.closedtrades
+    lastNet := strategy.netprofit
+
+// ===== 17. EXIT MANAGEMENT =====
+var float entryQty = na
+var bool tp1Done = true
+if strategy.position_size != 0 and not tp1Done and not na(entryQty) and math.abs(strategy.position_size) < entryQty * 0.99
+    tp1Done := true
+feeCover = feePct * 2 / 100
+
+if strategy.position_size != 0 and ((useEOD and flatZone) or holFlatNow or newsFlatNow)
+    strategy.close_all(comment=flatZone ? "EOD Flat" : holFlatNow ? "Holiday Close" : newsFlatNow ? "News Flat" : "EOD Flat", alert_message=ctExitMsg)
+else if strategy.position_size != 0 and dir != 0 and not na(activeStop) and not na(activeTp) and not na(entryPx)
+    // V12 exit tools: profit-lock ladder, optional open-profit day lock and time-decay exit. They only move the
+    // TradingView stop; when it fills, the exit alert is the same full CLOSEPOSITION, and the Tradovate bracket
+    // (original stop and target) stays in place as the backstop.
+    float v12OpenQty = math.abs(strategy.position_size)
+    bool tdNow = tdOnE and not na(entryBar) and bar_index - entryBar >= tdBars and mfe < activeStop * tdNeedR
+    if dir == 1
+        stopPx = entryPx - activeStop
+        if useBreakEven and mfe >= activeStop * beR
+            stopPx := math.max(stopPx, entryPx * (1 + feeCover) + math.max(beExtraPts, activeStop * beLockR))
+        if ladOnE
+            if mfe >= activeStop * lad1R
+                stopPx := math.max(stopPx, entryPx + activeStop * lad1Lock)
+            if lad2R > 0 and mfe >= activeStop * lad2R
+                stopPx := math.max(stopPx, entryPx + activeStop * lad2Lock)
+            if lad3R > 0 and mfe >= activeStop * lad3R
+                stopPx := math.max(stopPx, entryPx + activeStop * lad3Lock)
+        if gdOpenLockE and v12OpenQty > 0
+            float opPeakL = gdDayClosed + mfe * v12OpenQty * pointValue - rtCostPM * v12OpenQty
+            if opPeakL >= gdArm
+                float lockDayL = gdLockPct / 100 * math.max(gdDayPeak, opPeakL)
+                stopPx := math.max(stopPx, entryPx + (lockDayL - gdDayClosed + rtCostPM * v12OpenQty) / (v12OpenQty * pointValue))
+        bool tdL = tdNow and (not tdNeedStall or close < emaFast or delta3 < 0)
+        if tdL and tdAction == "Tighten stop"
+            stopPx := math.max(stopPx, entryPx - activeStop * tdTightR)
+        if useTrail and mfe >= activeStop * trailActR and not na(hiSince)
+            stopPx := math.max(stopPx, hiSince - atrValue * trailAtrMult)
+        liveStop := stopPx
+        liveTP := entryPx + activeTp
+        if tdL and tdAction == "Exit at market"
+            strategy.close("Long", comment="Long Time Exit", alert_message=ctExitMsg)
+        else
+            if not tp1Done
+                strategy.exit("Long TP1", from_entry="Long", qty_percent=partialPct, stop=stopPx, limit=entryPx + activeStop * partialR, comment_profit="Long Partial", comment_loss="Long Stop Loss", alert_message=ctExitMsg)
+            strategy.exit("Long Exit", from_entry="Long", stop=stopPx, limit=liveTP, comment_profit="Long Take Profit", comment_loss="Long Stop Loss", alert_message=ctExitMsg)
+    else
+        stopPx = entryPx + activeStop
+        if useBreakEven and mfe >= activeStop * beR
+            stopPx := math.min(stopPx, entryPx * (1 - feeCover) - math.max(beExtraPts, activeStop * beLockR))
+        if ladOnE
+            if mfe >= activeStop * lad1R
+                stopPx := math.min(stopPx, entryPx - activeStop * lad1Lock)
+            if lad2R > 0 and mfe >= activeStop * lad2R
+                stopPx := math.min(stopPx, entryPx - activeStop * lad2Lock)
+            if lad3R > 0 and mfe >= activeStop * lad3R
+                stopPx := math.min(stopPx, entryPx - activeStop * lad3Lock)
+        if gdOpenLockE and v12OpenQty > 0
+            float opPeakS = gdDayClosed + mfe * v12OpenQty * pointValue - rtCostPM * v12OpenQty
+            if opPeakS >= gdArm
+                float lockDayS = gdLockPct / 100 * math.max(gdDayPeak, opPeakS)
+                stopPx := math.min(stopPx, entryPx - (lockDayS - gdDayClosed + rtCostPM * v12OpenQty) / (v12OpenQty * pointValue))
+        bool tdS = tdNow and (not tdNeedStall or close > emaFast or delta3 > 0)
+        if tdS and tdAction == "Tighten stop"
+            stopPx := math.min(stopPx, entryPx + activeStop * tdTightR)
+        if useTrail and mfe >= activeStop * trailActR and not na(loSince)
+            stopPx := math.min(stopPx, loSince + atrValue * trailAtrMult)
+        liveStop := stopPx
+        liveTP := entryPx - activeTp
+        if tdS and tdAction == "Exit at market"
+            strategy.close("Short", comment="Short Time Exit", alert_message=ctExitMsg)
+        else
+            if not tp1Done
+                strategy.exit("Short TP1", from_entry="Short", qty_percent=partialPct, stop=stopPx, limit=entryPx - activeStop * partialR, comment_profit="Short Partial", comment_loss="Short Stop Loss", alert_message=ctExitMsg)
+            strategy.exit("Short Exit", from_entry="Short", stop=stopPx, limit=liveTP, comment_profit="Short Take Profit", comment_loss="Short Stop Loss", alert_message=ctExitMsg)
+
+// Safety close: a second and third full close after the daily flatten, in case an exit alert was missed
+ctSafeNow = ctOn and ctSafety and ((barMin == flatMin + 5 or barMin == flatMin + 15) or (holToday and (barMin == holFlatMin + 5 or barMin == holFlatMin + 15)))
+if ctSafeNow
+    alert(ctExitMsg, alert.freq_once_per_bar_close)
+
+// ===== 18. ENTRIES =====
+cooldownOK = na(lastExitBar) or bar_index - lastExitBar >= (lastExitLoss ? cooldownAfterLoss : 1)
+
+// ----- Lucid mode: contract sizing (the tracker state itself is in section 13d) -----
+if lucidOn
+    orderQtyL := orderQtyL > 0 ? lucContracts : 0
+    orderQtyS := orderQtyS > 0 ? lucContracts : 0
+// Funded: risk a fixed % of the room above the floor, using this trade's own stop distance
+lucCushMode = lucidOn and lucPhase == "Funded" and lucCushOn
+lucRoom = lucBal - lucFloor
+if lucCushMode
+    orderQtyL := orderQtyL > 0 ? math.min(lucFundMaxC, math.max(lucFundMinC, math.floor(lucRoom * lucCushPct / 100 / (stopDistL * pointValue)))) : 0
+    orderQtyS := orderQtyS > 0 ? math.min(lucFundMaxC, math.max(lucFundMinC, math.floor(lucRoom * lucCushPct / 100 / (stopDistS * pointValue)))) : 0
+
+// Eval sprint: the first trading days risk a % of the room per trade (1 to max micros, by this trade's own stop).
+// It ends for good once the account falls the set $ below its peak; the drawdown sizing above then takes over.
+if lucidOn and lucStarted and lucSprintAbort > 0 and lucPeak - strategy.equity >= lucSprintAbort
+    lucSprintOff := true
+lucSprint = lucidOn and lucPhase == "Evaluation" and lucStarted and lucSprintDays > 0 and lucTDays < lucSprintDays and not lucSprintOff
+if lucSprint
+    orderQtyL := orderQtyL > 0 ? math.min(lucSprintMaxC, math.max(1, math.floor(lucRoom * lucSprintPct / 100 / (stopDistL * pointValue)))) : 0
+    orderQtyS := orderQtyS > 0 ? math.min(lucSprintMaxC, math.max(1, math.floor(lucRoom * lucSprintPct / 100 / (stopDistS * pointValue)))) : 0
+
+// ----- V12 sizing: it only replaces (Kelly) or shrinks the size; the DLL cap and the eval cap trimming below still apply -----
+// Fractional Kelly of the room above the floor: f* = W - (1 - W) / b, from the rolling R-multiples shrunk toward a prior
+f_kRisk() =>
+    [w, l, sw, sl] = f_kStats(kRs)
+    float pw = kPriorN * kPriorW
+    float pl = kPriorN * (1 - kPriorW)
+    float wr = (w + pw) / (w + l + kPriorN)
+    float aw = (sw + pw * kPriorWinR) / (w + pw)
+    float al = (sl + pl) / (l + pl)
+    float b = al > 0 ? aw / al : 0.0
+    float f = b > 0 ? wr - (1 - wr) / b : 0.0
+    [f, math.max(0.0, kFrac * f) * math.max(lucRoom, 0.0) * ddMult]
+[kF, kRiskUsd] = f_kRisk()
+kUse = kOnE and lucidOn and not lucSprint and (lucPhase == "Funded" or kEval)
+if kUse
+    orderQtyL := orderQtyL > 0 ? math.min(kMaxC, math.max(1, math.floor(kRiskUsd / (stopDistL * pointValue + rtCostPM)))) : 0
+    orderQtyS := orderQtyS > 0 ? math.min(kMaxC, math.max(1, math.floor(kRiskUsd / (stopDistS * pointValue + rtCostPM)))) : 0
+
+// Module size multipliers, plus (optional) the session / bounce / sweep multipliers that V11.0r ignores in Lucid mode
+v12MultL = (isMrL ? mrSizeMult : isOrbL ? orbSizeMult : 1.0) * (lucMultE and lucidOn ? sessRisk * (isBounceL ? bounceRiskMult : 1.0) * (isSweepL ? swRiskMult : 1.0) : 1.0)
+v12MultS = (isMrS ? mrSizeMult : isOrbS ? orbSizeMult : 1.0) * (lucMultE and lucidOn ? sessRisk * (isBounceS ? bounceRiskMult : 1.0) * (isSweepS ? swRiskMult : 1.0) : 1.0)
+if v12MultL != 1.0 and orderQtyL > 0
+    orderQtyL := math.max(qtyStep, math.floor(orderQtyL * v12MultL / qtyStep) * qtyStep)
+if v12MultS != 1.0 and orderQtyS > 0
+    orderQtyS := math.max(qtyStep, math.floor(orderQtyS * v12MultS / qtyStep) * qtyStep)
+
+// Mixed-signal boost (optional): one extra micro when 2+ engines agree (still capped by the guard and the DLL below)
+if boostMixedE and mixedL and orderQtyL > 0
+    orderQtyL += qtyStep
+if boostMixedE and mixedS and orderQtyS > 0
+    orderQtyS += qtyStep
+
+// Red-day protocol: after a loss leaves the day red, the next trade must be A-grade; optional risk cap vs that trade
+gdRedDay = gdDayClosed < 0 and lossStreak >= 1
+if gdT2E and gdRedDay and gdT2Mult < 1 and gdLastRisk > 0 and orderQtyL > 0
+    orderQtyL := math.min(orderQtyL, math.max(qtyStep, math.floor(gdT2Mult * gdLastRisk / (stopDistL * pointValue + rtCostPM) / qtyStep) * qtyStep))
+if gdT2E and gdRedDay and gdT2Mult < 1 and gdLastRisk > 0 and orderQtyS > 0
+    orderQtyS := math.min(orderQtyS, math.max(qtyStep, math.floor(gdT2Mult * gdLastRisk / (stopDistS * pointValue + rtCostPM) / qtyStep) * qtyStep))
+t2BlockL = gdT2E and gdRedDay and not aGradeL
+t2BlockS = gdT2E and gdRedDay and not aGradeS
+
+// Green-Day Guard: once armed, a full stop-out (plus costs) must still leave the day at or above the lock
+gdArmed = gdOnE and gdDayPeak >= gdArm
+gdLockFloor = gdArmed ? gdLockPct / 100 * gdDayPeak : 0.0
+gdCushion = gdDayClosed - gdLockFloor
+gdCapL = math.floor(math.max(gdCushion, 0.0) / (stopDistL * pointValue + rtCostPM) / qtyStep) * qtyStep
+gdCapS = math.floor(math.max(gdCushion, 0.0) / (stopDistS * pointValue + rtCostPM) / qtyStep) * qtyStep
+if gdArmed and orderQtyL > 0
+    orderQtyL := math.min(math.max(qtyStep, math.floor(orderQtyL * gdSizeMult / qtyStep) * qtyStep), gdCapL)
+if gdArmed and orderQtyS > 0
+    orderQtyS := math.min(math.max(qtyStep, math.floor(orderQtyS * gdSizeMult / qtyStep) * qtyStep), gdCapS)
+gdDoneHit = v12 and gdDoneUsd > 0 and gdDayClosed >= gdDoneUsd
+
+// Daily loss limit: never open a trade whose full stop could push today past the limit (Lucid would force-close it)
+lucDllOn = lucidOn and lucDLL > 0
+lucDllRoom = lucDLL - lucDLLBuf + (strategy.equity - lucDayStart)
+if lucDllOn
+    orderQtyL := math.min(orderQtyL, math.max(0, math.floor(lucDllRoom / (stopDistL * pointValue))))
+    orderQtyS := math.min(orderQtyS, math.max(0, math.floor(lucDllRoom / (stopDistS * pointValue))))
+
+// Eval daily profit cap: targets are trimmed so a day can't go past the cap, and no new trades once it is reached
+lucCapOn = lucidOn and lucPhase == "Evaluation" and lucDayCap > 0
+lucDayNow = strategy.equity - lucDayStart
+lucNeed = lucTarget - (strategy.equity - lucInit)
+lucRemain = lucDayCap - lucDayNow
+// Aim only for what is still needed to pass (but never a target under 1:1 on one micro)
+lucGoalOn = lucCapOn and lucGoalCap and lucStarted
+lucRemainL = lucGoalOn ? math.min(lucRemain, math.max(lucNeed + 15, stopDistL * pointValue)) : lucRemain
+lucRemainS = lucGoalOn ? math.min(lucRemain, math.max(lucNeed + 15, stopDistS * pointValue)) : lucRemain
+// Size shrinks so the trimmed target is still at least 1:1 (instead of skipping the trade)
+if lucCapOn and orderQtyL > 0 and lucRemainL > 0 and lucRemainL / (orderQtyL * pointValue) < stopDistL
+    orderQtyL := math.floor(lucRemainL / (stopDistL * pointValue))
+if lucCapOn and orderQtyS > 0 and lucRemainS > 0 and lucRemainS / (orderQtyS * pointValue) < stopDistS
+    orderQtyS := math.floor(lucRemainS / (stopDistS * pointValue))
+if lucCapOn and orderQtyL > 0
+    tpDistL := math.min(tpDistL, lucRemainL / (orderQtyL * pointValue))
+if lucCapOn and orderQtyS > 0
+    tpDistS := math.min(tpDistS, lucRemainS / (orderQtyS * pointValue))
+lucCapBlockL = lucCapOn and (lucRemainL <= 0 or tpDistL < stopDistL)
+lucCapBlockS = lucCapOn and (lucRemainS <= 0 or tpDistS < stopDistS)
+// Eval passed (target reached and best day within the consistency rule): no more trades
+lucProfNow = strategy.equity - lucInit
+if lucidOn and lucPhase == "Evaluation" and lucStarted and lucStopPass and lucProfNow >= lucTarget and math.max(lucBestDay, lucDayNow) <= lucProfNow * lucCons / 100
+    lucPassed := true
+
+sundayBlock = skipSunday and dayofweek(time, tz) == dayofweek.sunday
+ftmoInit = strategy.initial_capital
+ftmoTotalStop = ftmoOn and strategy.equity <= ftmoInit * (1 - ftmoKill / 100)
+ftmoDayStop = ftmoOn and not na(dayStartEquity) and strategy.equity <= dayStartEquity - ftmoInit * ftmoDayKill / 100
+streakStop = maxLossStreak > 0 and lossStreak >= maxLossStreak
+westLongBlock = noWestLongs and barMin >= 180 and barMin < 1020
+canEnterCore = not streakStop and not holBlock and not lucStop and not lucPassed and not ftmoTotalStop and not ftmoDayStop and not sundayBlock and barstate.isconfirmed and strategy.position_size == 0 and enoughData and mtfValid and not flatZone and cooldownOK and tradesToday < dailyCap and not dailyLossHit and not newsNoEntry
+canEnterBase = canEnterCore and sessOK
+swKzA = not na(time(timeframe.period, swKz1, tz))
+swKzB = not na(time(timeframe.period, swKz2, tz))
+swKzC = swUseKz3 and not na(time(timeframe.period, swKz3, tz))
+swWinOK = swOwnWin ? (swKzA or swKzB or swKzC) : sessOK
+
+// Optional order-flow filters for the V8.2 signals (off by default)
+v82FlowL = (not ofV82Bias or htfBias == 1) and (not ofV82Room or (not na(drawUp) and drawUp - close >= stopDistL * swMinRoom))
+v82FlowS = (not ofV82Bias or htfBias == -1) and (not ofV82Room or (not na(drawDn) and close - drawDn >= stopDistS * swMinRoom))
+
+// V12 blocks (all false in Parity Mode) and the entry windows: sweeps use the kill zones, V12 modules carry their own
+// windows inside their signals, everything else needs an enabled session (same as V11.0r)
+v12BlockL = gdDoneHit or t2BlockL or (rgBlockChopE and regime == 3 and v11L)
+v12BlockS = gdDoneHit or t2BlockS or (rgBlockChopE and regime == 3 and v11S)
+winOKL = isSweepL ? swWinOK : (isMrL or isOrbL) ? true : (sessOK and v82FlowL and (not skipMixedE or not mixedL))
+winOKS = isSweepS ? swWinOK : (isMrS or isOrbS) ? true : (sessOK and v82FlowS and (not skipMixedE or not mixedS))
+
+takeLong = not westLongBlock and not lucCapBlockL and costOKL and orderQtyL > 0 and effectiveLong and longSig and (directionMode == "Long Only" or not shortSig) and canEnterCore and winOKL and not v12BlockL
+takeShort = not lucCapBlockS and costOKS and orderQtyS > 0 and effectiveShort and shortSig and (directionMode == "Short Only" or not longSig) and canEnterCore and winOKS and not v12BlockS
+
+// Entry comment: the label, plus (for validation/lucid_mc.py) the trade's risk in $ and the regime letter
+f_tag(string lbl, float riskUsd) => mcTag ? lbl + " |R" + str.tostring(math.round(riskUsd)) + " " + rgLetter : lbl
+
+if takeLong
+    activeStop := stopDistL
+    activeTp := tpDistL
+    signalBar := bar_index
+    tradesToday += 1
+    lastEntrySess := curSess
+    lastEntryBounce := isBounceL
+    gdLastRisk := orderQtyL * stopDistL * pointValue
+    if isMrL
+        mrSessTrades += 1
+    if isOrbL
+        orTraded := true
+    strategy.entry("Long", strategy.long, qty=orderQtyL, comment=f_tag(longLabel, gdLastRisk), alert_message=ctOn ? ctEntryMsg("BUY", orderQtyL, stopDistL, tpDistL) : "")
+    entryQty := orderQtyL
+    tp1Done := not (usePartial and partialR < tpDistL / stopDistL)
+    if not tp1Done
+        strategy.exit("Long TP1", from_entry="Long", qty_percent=partialPct, stop=close - stopDistL, limit=close + stopDistL * partialR, comment_profit="Long Partial", comment_loss="Long Stop Loss", alert_message=ctExitMsg)
+    strategy.exit("Long Exit", from_entry="Long", stop=close - stopDistL, limit=close + tpDistL, comment_profit="Long Take Profit", comment_loss="Long Stop Loss", alert_message=ctExitMsg)
+else if takeShort
+    activeStop := stopDistS
+    activeTp := tpDistS
+    signalBar := bar_index
+    tradesToday += 1
+    lastEntrySess := curSess
+    lastEntryBounce := isBounceS
+    gdLastRisk := orderQtyS * stopDistS * pointValue
+    if isMrS
+        mrSessTrades += 1
+    if isOrbS
+        orTraded := true
+    strategy.entry("Short", strategy.short, qty=orderQtyS, comment=f_tag(shortLabel, gdLastRisk), alert_message=ctOn ? ctEntryMsg("SELL", orderQtyS, stopDistS, tpDistS) : "")
+    entryQty := orderQtyS
+    tp1Done := not (usePartial and partialR < tpDistS / stopDistS)
+    if not tp1Done
+        strategy.exit("Short TP1", from_entry="Short", qty_percent=partialPct, stop=close + stopDistS, limit=close - stopDistS * partialR, comment_profit="Short Partial", comment_loss="Short Stop Loss", alert_message=ctExitMsg)
+    strategy.exit("Short Exit", from_entry="Short", stop=close + stopDistS, limit=close - tpDistS, comment_profit="Short Take Profit", comment_loss="Short Stop Loss", alert_message=ctExitMsg)
+
+// Sweep setup used: reset the engine
+if (takeLong and isSweepL) or (takeShort and isSweepS)
+    swSt := 0
+
+// ===== V11.0r: status and skipped-signal notes (plain text, from the alert's own copy of the strategy) =====
+v11rState = "pos " + str.tostring(strategy.position_size) + " | trades today " + str.tostring(tradesToday) + " | today $" + str.tostring(strategy.equity - lucDayStart, "#") + " | since start $" + str.tostring(strategy.equity - lucInit, "#") + " | best day $" + str.tostring(lucBestDay, "#") + " | loss streak " + str.tostring(lossStreak) + " | paused " + (lucStop ? "YES" : "no") + " | passed " + (lucPassed ? "YES" : "no") + " | room $" + str.tostring(lucRoom, "#") + " | regime " + rgTxt + " | day lock $" + str.tostring(gdLockFloor, "#") + (v12Parity ? " | PARITY" : "")
+if v11rStatus and barstate.isconfirmed and (barMin == 555 or barMin == flatMin + 10)
+    alert("V12 STATUS | " + v11rState, alert.freq_once_per_bar_close)
+if v11rSkipNotes and barstate.isconfirmed and (longSig or shortSig) and not takeLong and not takeShort and (sessOK or swWinOK) and strategy.position_size == 0
+    bool skL = longSig
+    string v11rWhy = ""
+    v11rWhy += streakStop ? " loss-streak" : ""
+    v11rWhy += lucStop ? " floor-pause" : ""
+    v11rWhy += lucPassed ? " passed" : ""
+    v11rWhy += dailyLossHit ? " daily-loss" : ""
+    v11rWhy += newsNoEntry ? " news" : ""
+    v11rWhy += holBlock ? " holiday" : ""
+    v11rWhy += flatZone ? " flat-time" : ""
+    v11rWhy += not cooldownOK ? " cooldown" : ""
+    v11rWhy += tradesToday >= dailyCap ? " max-trades" : ""
+    v11rWhy += not enoughData or not mtfValid ? " data" : ""
+    v11rWhy += (skL ? lucCapBlockL : lucCapBlockS) ? " day-cap" : ""
+    v11rWhy += (skL ? orderQtyL : orderQtyS) <= 0 ? " size-0" : ""
+    v11rWhy += (skL ? not costOKL : not costOKS) ? " cost" : ""
+    v11rWhy += skL and westLongBlock ? " no-west-longs" : ""
+    v11rWhy += gdDoneHit ? " day-done" : ""
+    v11rWhy += (skL ? t2BlockL : t2BlockS) ? " red-day-needs-A" : ""
+    v11rWhy += gdArmed and (skL ? gdCapL : gdCapS) < qtyStep ? " green-lock" : ""
+    v11rWhy += rgBlockChopE and regime == 3 and (skL ? v11L : v11S) ? " regime-chop" : ""
+    v11rWhy += skipMixedE and (skL ? mixedL : mixedS) ? " mixed" : ""
+    alert("V12 SKIP " + (skL ? "BUY" : "SELL") + " " + syminfo.ticker + " |" + (v11rWhy == "" ? " other filters" : v11rWhy) + " | " + v11rState, alert.freq_once_per_bar_close)
+
+// ===== V11.0r: optional London breakout of the Asian range (1 micro) + V12 Module C upgrades =====
+var float lbHi = na
+var float lbLo = na
+var float lbRL = na
+var float lbRS = na
+var float lbTL = na
+var float lbTS = na
+var float lbMfe = 0.0
+var bool lbDone = false
+// 20-day average daily range from completed daily bars only ([1] + lookahead_on = no future data)
+lbAdr = request.security(syminfo.tickerid, "D", ta.sma(high - low, 20)[1], gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on)
+lbInRange = barMin >= 1200 or barMin < 60
+// V12: the range also resets when the 20:00 bar is missing (first bar of the range window)
+lbStartBar = v12Parity ? barMin == 1200 : (lbInRange and not lbInRange[1])
+if lbStartBar
+    lbHi := high
+    lbLo := low
+    lbDone := false
+else if lbInRange and not na(lbHi)
+    lbHi := math.max(lbHi, high)
+    lbLo := math.min(lbLo, low)
+lbRangePct = not na(lbHi) and close > 0 ? (lbHi - lbLo) / close * 100 : 0.0
+lbRangeOK = not na(lbHi) and lbRangePct >= lbMinPct and lbRangePct <= lbMaxPct
+// V12: only trade a compressed Asian range (it is small next to the recent daily ranges)
+lbCompOK = v12Parity or lbCompress <= 0 or (not na(lbAdr) and lbHi - lbLo <= lbCompress * lbAdr)
+lbV12OK = not gdDoneHit and not (gdT2E and gdRedDay)
+lbBaseOK = lbOn and barstate.isconfirmed and lbRangeOK and lbCompOK and lbV12OK and strategy.position_size == 0 and not streakStop and not lucStop and not lucPassed and not dailyLossHit and not holBlock and not sundayBlock
+lbPlaceNow = lbBaseOK and lbModeE == "Stop orders (V11.0r)" and barMin == 55
+if lbPlaceNow
+    float eL = lbHi + lbEntryTicksE * syminfo.mintick
+    float eS = lbLo - lbEntryTicksE * syminfo.mintick
+    float lbMidP = (lbHi + lbLo) / 2
+    lbRL := math.min(eL - (lbStopMidE ? lbMidP : lbLo), close * lbCapPct / 100)
+    lbRS := math.min((lbStopMidE ? lbMidP : lbHi) - eS, close * lbCapPct / 100)
+    float remL = lucCapOn ? (lucGoalOn ? math.min(lucRemain, math.max(lucNeed + 15, lbRL * pointValue)) : lucRemain) : 1e9
+    float remS = lucCapOn ? (lucGoalOn ? math.min(lucRemain, math.max(lucNeed + 15, lbRS * pointValue)) : lucRemain) : 1e9
+    lbTL := math.min(lbRR * lbRL, remL / pointValue)
+    lbTS := math.min(lbRR * lbRS, remS / pointValue)
+    bool okL = lbRL * pointValue <= lbMaxRisk and (not lucDllOn or lbRL * pointValue <= lucDllRoom) and lbTL >= lbRL and (not gdArmed or lbRL * pointValue + rtCostPM <= gdCushion)
+    bool okS = lbRS * pointValue <= lbMaxRisk and (not lucDllOn or lbRS * pointValue <= lucDllRoom) and lbTS >= lbRS and (not gdArmed or lbRS * pointValue + rtCostPM <= gdCushion)
+    if okL or okS
+        gdLastRisk := math.max(okL ? lbRL : 0.0, okS ? lbRS : 0.0) * pointValue
+    if okL
+        strategy.entry("LB Long", strategy.long, qty=1, stop=eL, oca_name="LB", oca_type=strategy.oca.cancel, comment=f_tag("London BO", lbRL * pointValue), alert_message=ctOn ? ctEntryMsg("BUY", 1, lbRL, lbTL) : "")
+        strategy.exit("LB Exit L", from_entry="LB Long", stop=eL - lbRL, limit=eL + lbTL, comment_profit="LB Take Profit", comment_loss="LB Stop", alert_message=ctExitMsg)
+    if okS
+        strategy.entry("LB Short", strategy.short, qty=1, stop=eS, oca_name="LB", oca_type=strategy.oca.cancel, comment=f_tag("London BO", lbRS * pointValue), alert_message=ctOn ? ctEntryMsg("SELL", 1, lbRS, lbTS) : "")
+        strategy.exit("LB Exit S", from_entry="LB Short", stop=eS + lbRS, limit=eS - lbTS, comment_profit="LB Take Profit", comment_loss="LB Stop", alert_message=ctExitMsg)
+
+// V12 close-confirm mode: a 5m close beyond the range with a real body (and trend agreement), entered at that close
+lbConfBuf = lbConfBufATR * atrValue
+lbBrkUpC = not na(lbHi) and close > lbHi + lbConfBuf and close[1] <= lbHi + lbConfBuf
+lbBrkDnC = not na(lbLo) and close < lbLo - lbConfBuf and close[1] >= lbLo - lbConfBuf
+lbConfNow = lbBaseOK and lbModeE == "5m close confirm" and not lbDone and barMin >= 60 and barMin < lbConfEndMin and not newsNoEntry and cooldownOK and not takeLong and not takeShort
+if lbConfNow
+    bool cL = lbBrkUpC and close - open >= lbConfBodyATR * atrValue and (not lbNeedTrend or (emaFast > emaSlow and adxValue >= adxFloorLondon))
+    bool cS = lbBrkDnC and open - close >= lbConfBodyATR * atrValue and (not lbNeedTrend or (emaFast < emaSlow and adxValue >= adxFloorLondon))
+    if cL or cS
+        float lbMidC = (lbHi + lbLo) / 2
+        float cR = cL ? close - (lbStopMidE ? lbMidC : lbLo) : (lbStopMidE ? lbMidC : lbHi) - close
+        cR := math.max(math.min(cR, close * lbCapPct / 100), close * minStopPct / 100)
+        float remC = lucCapOn ? (lucGoalOn ? math.min(lucRemain, math.max(lucNeed + 15, cR * pointValue)) : lucRemain) : 1e9
+        float cT = math.min(lbRR * cR, remC / pointValue)
+        bool okC = cR * pointValue <= lbMaxRisk and (not lucDllOn or cR * pointValue <= lucDllRoom) and cT >= cR and (not gdArmed or cR * pointValue + rtCostPM <= gdCushion)
+        if okC
+            lbDone := true
+            gdLastRisk := cR * pointValue
+            if cL
+                lbRL := cR
+                lbTL := cT
+                strategy.entry("LB Long", strategy.long, qty=1, comment=f_tag("London BO Close", gdLastRisk), alert_message=ctOn ? ctEntryMsg("BUY", 1, cR, cT) : "")
+                strategy.exit("LB Exit L", from_entry="LB Long", stop=close - cR, limit=close + cT, comment_profit="LB Take Profit", comment_loss="LB Stop", alert_message=ctExitMsg)
+            else
+                lbRS := cR
+                lbTS := cT
+                strategy.entry("LB Short", strategy.short, qty=1, comment=f_tag("London BO Close", gdLastRisk), alert_message=ctOn ? ctEntryMsg("SELL", 1, cR, cT) : "")
+                strategy.exit("LB Exit S", from_entry="LB Short", stop=close + cR, limit=close - cT, comment_profit="LB Take Profit", comment_loss="LB Stop", alert_message=ctExitMsg)
+// Pending breakout orders are cancelled at 08:00, and whenever a V11 trade opens
+if (barMin == 480 or takeLong or takeShort) and barstate.isconfirmed
+    strategy.cancel("LB Long")
+    strategy.cancel("LB Short")
+string lbId = strategy.opentrades > 0 ? strategy.opentrades.entry_id(0) : ""
+lbOpen = strategy.position_size != 0 and str.startswith(lbId, "LB")
+if not lbOpen
+    lbMfe := 0.0
+else
+    bool lbIsL = strategy.position_size > 0
+    float lbEp = strategy.position_avg_price
+    float lbRk = lbIsL ? lbRL : lbRS
+    float lbTd = lbIsL ? lbTL : lbTS
+    lbMfe := math.max(lbMfe, lbIsL ? high - lbEp : lbEp - low)
+    float lbSp = lbIsL ? lbEp - lbRk : lbEp + lbRk
+    if lbMfe >= lbRk * lbBeR
+        lbSp := lbIsL ? math.max(lbSp, lbEp + lbRk * 0.1) : math.min(lbSp, lbEp - lbRk * 0.1)
+    strategy.exit(lbIsL ? "LB Exit L" : "LB Exit S", from_entry=lbIsL ? "LB Long" : "LB Short", stop=lbSp, limit=lbIsL ? lbEp + lbTd : lbEp - lbTd, comment_profit="LB Take Profit", comment_loss="LB Stop", alert_message=ctExitMsg)
+    // V12: a close back inside the Asian range by the set share of the range = failed break, get out
+    bool lbFailNow = lbFailOnE and not na(lbHi) and barstate.isconfirmed and (lbIsL ? close < lbHi - lbFailFrac * (lbHi - lbLo) : close > lbLo + lbFailFrac * (lbHi - lbLo))
+    if lbFailNow
+        strategy.close_all(comment="LB Fail Exit", alert_message=ctExitMsg)
+    else if barMin >= 835 and barMin < flatMin
+        strategy.close_all(comment="LB Time Exit", alert_message=ctExitMsg)
+
+// ===== 19. SL/TP PLAN ON CHART =====
+var int planDir = 0
+var float planEntry = na
+var float planSL = na
+var float planTP = na
+var float planQty = na
+var float planRisk = na
+var float planRR = na
+var string planEngine = ""
+var string planSess = ""
+var int planBar = na
+
+var box boxTP = na
+var box boxSL = na
+var line lnEntry = na
+var line lnSL = na
+var line lnTP = na
+var label lblEntry = na
+var label lblSL = na
+var label lblTP = na
+
+if takeLong or takeShort
+    bool isL = takeLong
+    float sd = isL ? stopDistL : stopDistS
+    float td = isL ? tpDistL : tpDistS
+    float qq = isL ? orderQtyL : orderQtyS
+    float pe = close
+    float psl = isL ? close - sd : close + sd
+    float ptp = isL ? close + td : close - td
+
+    planDir := isL ? 1 : -1
+    planEntry := pe
+    planSL := psl
+    planTP := ptp
+    planQty := qq
+    planRisk := qq * sd * pointValue
+    planRR := sd > 0 ? td / sd : na
+    planEngine := isL ? longLabel : shortLabel
+    planSess := curSess == 1 ? "Asia" : curSess == 2 ? "London" : "New York"
+    planBar := bar_index
+    liveStop := psl
+    liveTP := ptp
+
+    if showPlan
+        if not showHistory
+            box.delete(boxTP)
+            box.delete(boxSL)
+            line.delete(lnEntry)
+            line.delete(lnSL)
+            line.delete(lnTP)
+            label.delete(lblEntry)
+            label.delete(lblSL)
+            label.delete(lblTP)
+
+        int rightBar = bar_index + zoneBars
+        boxTP := box.new(bar_index, math.max(pe, ptp), rightBar, math.min(pe, ptp), border_color=na, bgcolor=color.new(color.lime, 85))
+        boxSL := box.new(bar_index, math.max(pe, psl), rightBar, math.min(pe, psl), border_color=na, bgcolor=color.new(color.red, 85))
+        lnEntry := line.new(bar_index, pe, rightBar, pe, color=color.white, width=2)
+        lnSL := line.new(bar_index, psl, rightBar, psl, color=color.red, width=2)
+        lnTP := line.new(bar_index, ptp, rightBar, ptp, color=color.lime, width=2)
+        lblEntry := label.new(rightBar, pe, (isL ? "LONG ENTRY " : "SHORT ENTRY ") + str.tostring(pe, format.mintick), style=label.style_label_left, color=color.new(color.white, 10), textcolor=color.black, size=size.small)
+        lblSL := label.new(rightBar, psl, "SL " + str.tostring(psl, format.mintick), style=label.style_label_left, color=color.new(color.red, 10), textcolor=color.white, size=size.small)
+        lblTP := label.new(rightBar, ptp, "TP " + str.tostring(ptp, format.mintick) + " (" + str.tostring(td / sd, "#.#") + "R)", style=label.style_label_left, color=color.new(color.lime, 10), textcolor=color.black, size=size.small)
+
+    string alertMsg = (isL ? "BUY " : "SELL ") + syminfo.ticker + " | Entry " + str.tostring(pe, format.mintick) + " | SL " + str.tostring(psl, format.mintick) + " | TP " + str.tostring(ptp, format.mintick) + " | Size " + str.tostring(qq) + " | " + (isL ? longLabel : shortLabel) + " | " + planSess + " | regime " + rgTxt
+    alert(alertMsg, alert.freq_once_per_bar_close)
+
+// Live stop and target while a trade is open
+plot(strategy.position_size != 0 ? liveStop : na, "Live Stop", color=color.red, linewidth=2, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? liveTP : na, "Live Target", color=color.lime, linewidth=2, style=plot.style_linebr)
+
+// Trade plan box
+// Lucid tracker (bottom left)
+var table lucTbl = table.new(position.bottom_left, 2, 8, border_width=1)
+if barstate.islast and lucidOn
+    float lProf = lucBal - lucInit
+    float lToday = strategy.equity - lucDayStart
+    float lBest = math.max(lucBestDay, lToday)
+    float lNeed = lBest * 100 / lucCons
+    bool lConsOk = lProf > 0 and lBest <= lProf * lucCons / 100
+    bool lPassed = lProf >= lucTarget and lConsOk
+    color bgL = color.rgb(35,35,35)
+    table.cell(lucTbl, 0, 0, "LUCID FLEX $" + str.tostring(strategy.initial_capital, "#,###"), bgcolor=color.rgb(60,40,120), text_color=color.white)
+    table.cell(lucTbl, 1, 0, lucPhase + "  |  " + (lucSprint ? "SPRINT day " + str.tostring(lucTDays + 1) + "/" + str.tostring(lucSprintDays) + ", " + str.tostring(lucSprintPct, "#") + "% of room" : lucCushMode ? str.tostring(lucCushPct, "#") + "% of room" : str.tostring(lucContracts) + " MGC"), bgcolor=color.rgb(60,40,120), text_color=color.white)
+    table.cell(lucTbl, 0, 1, lucPhase == "Evaluation" ? "Profit / target" : "Profit", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 1, (lProf >= 0 ? "+$" : "-$") + str.tostring(math.abs(lProf), "#,###") + (lucPhase == "Evaluation" ? " / $" + str.tostring(lucTarget, "#,###") + (lPassed ? "  PASSED" : "") : (lucSimPay ? "  |  paid out $" + str.tostring(lucPaid, "#,###") + " (" + str.tostring(lucPayCount) + ")" : "")), bgcolor=bgL, text_color=lPassed ? color.lime : color.white)
+    table.cell(lucTbl, 0, 2, "Trailing floor (EOD)", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 2, "$" + str.tostring(lucFloor, "#,###") + "  (room $" + str.tostring(lucBal - lucFloor, "#,###") + ")", bgcolor=lucBal - lucFloor <= lucBuffer ? color.rgb(150,30,30) : bgL, text_color=color.white)
+    table.cell(lucTbl, 0, 3, "Today", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 3, (lToday >= 0 ? "+$" : "-$") + str.tostring(math.abs(lToday), "#,###") + (lucCapOn ? "  (cap $" + str.tostring(lucDayCap, "#,###") + (lToday >= lucDayCap ? " - DONE FOR TODAY)" : ")") : "") + (lucDllOn ? "  |  loss limit -$" + str.tostring(lucDLL, "#,###") : ""), bgcolor=bgL, text_color=lToday >= 0 ? color.lime : color.orange)
+    table.cell(lucTbl, 0, 4, lucPhase == "Evaluation" ? "Best day (" + str.tostring(lucCons, "#") + "% rule)" : "Days with $100+", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 4, lucPhase == "Evaluation" ? "$" + str.tostring(lBest, "#,###") + (lConsOk ? "  OK" : "  need $" + str.tostring(lNeed, "#,###") + " total") : str.tostring(lucPayDays) + " of 5 for next payout", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 0, 5, "Safety stop", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 5, lucPassed ? "EVAL PASSED - NO MORE TRADES" : lucStop ? "TOO CLOSE TO FLOOR - NO TRADES" : not lucStarted ? "Tracker starts " + str.format_time(lucStartT, "MMM d HH:mm", tz) : "OK", bgcolor=lucStop ? color.rgb(150,30,30) : bgL, text_color=color.white)
+    // V12: green-day statistics since the "Green-Day Statistics From" date (finished trading days only)
+    float stPct = stDays > 0 ? stGreen * 100.0 / stDays : 0.0
+    float wkPct = stWeeks > 0 ? stWeeks4 * 100.0 / stWeeks : 0.0
+    table.cell(lucTbl, 0, 6, "Green days (V12 stats)", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 6, str.tostring(stGreen) + " / " + str.tostring(stDays) + " traded days (" + str.tostring(stPct, "#") + "%)  |  $100+ days " + str.tostring(st100) + "  |  worst red run " + str.tostring(stMaxRedRun), bgcolor=bgL, text_color=stPct >= 80 ? color.lime : color.white)
+    table.cell(lucTbl, 0, 7, "Weeks with 4+ green days", bgcolor=bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 7, str.tostring(stWeeks4) + " / " + str.tostring(stWeeks) + " (" + str.tostring(wkPct, "#") + "%)  |  this week " + str.tostring(wkGreen) + " green of " + str.tostring(wkTraded) + " traded", bgcolor=bgL, text_color=wkPct >= 80 ? color.lime : color.white)
+
+// FTMO tracker (bottom left)
+var table ftmoTbl = table.new(position.bottom_left, 2, 5, border_width=1)
+if barstate.islast and ftmoOn
+    float tgtPct = ftmoPhase == "Phase 1 (10% target)" ? 10.0 : ftmoPhase == "Phase 2 (5% target)" ? 5.0 : 0.0
+    float prof = strategy.equity - ftmoInit
+    float tgtUsd = ftmoInit * tgtPct / 100
+    float floorUsd = ftmoInit * (1 - ftmoMaxLoss / 100)
+    float dayPnl = strategy.equity - nz(dayStartEquity, ftmoInit)
+    float dayLim = ftmoInit * ftmoDaily / 100
+    color bg = color.rgb(35,35,35)
+    table.cell(ftmoTbl, 0, 0, "FTMO $" + str.tostring(ftmoInit, "#,###"), bgcolor=color.rgb(30,80,160), text_color=color.white)
+    table.cell(ftmoTbl, 1, 0, ftmoPhase, bgcolor=color.rgb(30,80,160), text_color=color.white)
+    table.cell(ftmoTbl, 0, 1, "Profit / target", bgcolor=bg, text_color=color.white)
+    table.cell(ftmoTbl, 1, 1, tgtPct > 0 ? (prof >= 0 ? "+$" : "-$") + str.tostring(math.abs(prof), "#,###") + " / $" + str.tostring(tgtUsd, "#,###") + (prof >= tgtUsd ? "  TARGET HIT" : "") : (prof >= 0 ? "+$" : "-$") + str.tostring(math.abs(prof), "#,###"), bgcolor=bg, text_color=prof >= tgtUsd and tgtPct > 0 ? color.lime : color.white)
+    table.cell(ftmoTbl, 0, 2, "Max-loss floor", bgcolor=bg, text_color=color.white)
+    table.cell(ftmoTbl, 1, 2, "$" + str.tostring(floorUsd, "#,###") + "  (room $" + str.tostring(strategy.equity - floorUsd, "#,###") + ")", bgcolor=bg, text_color=color.white)
+    table.cell(ftmoTbl, 0, 3, "Today", bgcolor=bg, text_color=color.white)
+    table.cell(ftmoTbl, 1, 3, (dayPnl >= 0 ? "+$" : "-$") + str.tostring(math.abs(dayPnl), "#,###") + "  (limit -$" + str.tostring(dayLim, "#,###") + ")", bgcolor=bg, text_color=dayPnl >= 0 ? color.lime : color.orange)
+    table.cell(ftmoTbl, 0, 4, "Safety stops", bgcolor=bg, text_color=color.white)
+    table.cell(ftmoTbl, 1, 4, ftmoTotalStop ? "TOTAL LOSS STOP - NO TRADES" : ftmoDayStop ? "DAILY STOP - DONE FOR TODAY" : "OK", bgcolor=ftmoTotalStop or ftmoDayStop ? color.rgb(150,30,30) : bg, text_color=color.white)
+
+var table plan = table.new(position.bottom_right, 2, 10, border_width=1)
+
+if barstate.islast and showPlanTable
+    table.cell(plan, 0, 0, "TRADE PLAN", bgcolor=color.rgb(35,35,35), text_color=color.white)
+    table.cell(plan, 1, 0, planDir == 1 ? "BUY" : planDir == -1 ? "SELL" : "none yet", bgcolor=planDir == 1 ? color.rgb(25,75,45) : planDir == -1 ? color.rgb(100,30,30) : color.rgb(60,60,60), text_color=color.white)
+    table.cell(plan, 0, 1, "Entry")
+    table.cell(plan, 1, 1, na(planEntry) ? "-" : str.tostring(planEntry, format.mintick))
+    table.cell(plan, 0, 2, "Stop Loss")
+    table.cell(plan, 1, 2, na(planSL) ? "-" : str.tostring(planSL, format.mintick) + " (" + str.tostring(math.abs(planEntry - planSL), "#.#") + " pts)")
+    table.cell(plan, 0, 3, "Take Profit")
+    table.cell(plan, 1, 3, na(planTP) ? "-" : str.tostring(planTP, format.mintick) + " (" + str.tostring(math.abs(planTP - planEntry), "#.#") + " pts)")
+    table.cell(plan, 0, 4, "Reward : Risk")
+    table.cell(plan, 1, 4, na(planRR) ? "-" : str.tostring(planRR, "#.#") + " R")
+    table.cell(plan, 0, 5, "Size")
+    table.cell(plan, 1, 5, na(planQty) ? "-" : str.tostring(planQty))
+    table.cell(plan, 0, 6, "Risk if SL hit")
+    table.cell(plan, 1, 6, na(planRisk) ? "-" : "$" + str.tostring(planRisk, "#.##"))
+    table.cell(plan, 0, 7, "Entry type")
+    table.cell(plan, 1, 7, planEngine)
+    table.cell(plan, 0, 8, "Bars ago")
+    table.cell(plan, 1, 8, na(planBar) ? "-" : str.tostring(bar_index - planBar))
+    table.cell(plan, 0, 9, "Session")
+    table.cell(plan, 1, 9, planSess == "" ? "-" : planSess)
+
+// ===== 21. CHART DISPLAY =====
+plot(showEMAs and not cleanChart ? emaFast : na, "Fast EMA", color=color.aqua, linewidth=1)
+plot(showEMAs and not cleanChart ? emaSlow : na, "Slow EMA", color=color.new(color.gray, 20), linewidth=2)
+plot(showLevels and not cleanChart and not flatZone ? vwap : na, "VWAP", color=color.new(color.yellow, 10), linewidth=2, style=plot.style_linebr)
+
+// ===== 21b. EASY-READ SIGNALS (display only, the strategy is unchanged) =====
+// BUY / SELL label on the exact candle the strategy enters (it fills at that candle's close)
+if showSignals and takeLong
+    label.new(bar_index, low, "BUY NOW\n" + str.tostring(close, format.mintick), xloc=xloc.bar_index, yloc=yloc.belowbar, style=label.style_label_up, color=color.new(color.lime, 0), textcolor=color.black, size=size.normal)
+if showSignals and takeShort
+    label.new(bar_index, high, "SELL NOW\n" + str.tostring(close, format.mintick), xloc=xloc.bar_index, yloc=yloc.abovebar, style=label.style_label_down, color=color.new(color.red, 0), textcolor=color.white, size=size.normal)
+
+// EXIT label on the candle where the trade closed, with the reason and the result
+var string lastExitText = ""
+var int lastExitShownBar = na
+if strategy.closedtrades > nz(strategy.closedtrades[1])
+    int k = strategy.closedtrades - 1
+    string cmt = strategy.closedtrades.exit_comment(k)
+    float pnl = strategy.closedtrades.profit(k)
+    float xPx = strategy.closedtrades.exit_price(k)
+    bool wasLong = str.contains(strategy.closedtrades.entry_id(k), "Long")
+    string why = str.contains(cmt, "Partial") ? "PARTIAL TAKEN" : str.contains(cmt, "Take Profit") ? "TARGET HIT" : str.contains(cmt, "EOD") ? "END OF DAY CLOSE" : str.contains(cmt, "Holiday") ? "HOLIDAY EARLY CLOSE" : str.contains(cmt, "News") ? "NEWS BLACKOUT CLOSE" : str.contains(cmt, "Time Exit") ? "TIME EXIT" : str.contains(cmt, "Fail") ? "FAILED BREAK EXIT" : pnl > 0 ? "PROFIT LOCK / TRAIL STOP" : pnl > -1 ? "BREAKEVEN STOP" : "STOPPED OUT"
+    lastExitText := (wasLong ? "CLOSE LONG" : "CLOSE SHORT") + " - " + why + " (" + (pnl >= 0 ? "+$" : "-$") + str.tostring(math.abs(pnl), "#.##") + ")"
+    lastExitShownBar := bar_index
+    if showSignals and showExitLbl and not cleanChart
+        label.new(bar_index, xPx, "EXIT " + (pnl >= 0 ? "✔ " : "✖ ") + why + "\n" + (pnl >= 0 ? "+$" : "-$") + str.tostring(math.abs(pnl), "#.##"), style=wasLong ? label.style_label_down : label.style_label_up, color=pnl >= 0 ? color.new(color.teal, 0) : color.new(color.maroon, 0), textcolor=color.white, size=size.small)
+    alert("EXIT " + syminfo.ticker + " | " + lastExitText + " | at " + str.tostring(xPx, format.mintick), alert.freq_once_per_bar)
+
+// Entry price line while in a trade (white), next to the red live stop and green live target
+plot(strategy.position_size != 0 ? strategy.position_avg_price : na, "Live Entry", color=color.white, linewidth=1, style=plot.style_linebr)
+
+// Status box: tells you what to do right now
+var table status = table.new(position.top_right, 2, 8, border_width=1)
+if barstate.islast and showStatus
+    float pos = strategy.position_size
+    bool fresh = not na(planBar) and bar_index - planBar <= 1
+    string head = ""
+    color headC = color.rgb(60,60,60)
+    if pos > 0
+        head := fresh ? "▲ BUY NOW (just entered)" : "▲ IN LONG - HOLD"
+        headC := color.rgb(20,120,60)
+    else if pos < 0
+        head := fresh ? "▼ SELL NOW (just entered)" : "▼ IN SHORT - HOLD"
+        headC := color.rgb(150,30,30)
+    else if not na(lastExitShownBar) and bar_index - lastExitShownBar <= 2
+        head := "■ " + lastExitText
+        headC := color.rgb(90,70,20)
+    else if dailyLossHit
+        head := "DAILY LOSS LIMIT HIT - NO MORE TRADES TODAY"
+    else if flatZone
+        head := "DAILY BREAK - NO TRADES"
+    else if holBlock
+        head := "HOLIDAY EARLY CLOSE - NO NEW TRADES TODAY"
+    else if streakStop
+        head := str.tostring(lossStreak) + " LOSSES IN A ROW - DONE FOR TODAY"
+    else if lucDllOn and lucDllRoom <= 0
+        head := "DAILY LOSS LIMIT REACHED - DONE FOR TODAY"
+    else if gdDoneHit
+        head := "DAY TARGET REACHED - DONE FOR TODAY"
+    else if gdArmed and gdCushion < atrStopDist * pointValue + rtCostPM
+        head := "GREEN DAY LOCKED (+$" + str.tostring(gdDayClosed, "#") + ") - DONE FOR TODAY"
+        headC := color.rgb(20,100,60)
+    else if not sessOK
+        head := useSweep and swWinOK ? "SWEEP KILL ZONE - WATCHING FOR A SETUP" : "OUTSIDE TRADING SESSION - WAIT"
+    else
+        head := "NO TRADE - WAITING FOR A SIGNAL"
+    table.cell(status, 0, 0, "DO NOW", bgcolor=color.rgb(35,35,35), text_color=color.white, text_size=size.normal)
+    table.cell(status, 1, 0, head, bgcolor=headC, text_color=color.white, text_size=size.normal)
+    if pos != 0
+        table.cell(status, 0, 1, "Entry", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 1, str.tostring(strategy.position_avg_price, format.mintick), text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 0, 2, "Stop (exit if hit)", text_color=color.white, bgcolor=color.rgb(100,30,30))
+        table.cell(status, 1, 2, na(liveStop) ? "-" : str.tostring(liveStop, format.mintick), text_color=color.white, bgcolor=color.rgb(100,30,30))
+        table.cell(status, 0, 3, "Target (take profit)", text_color=color.black, bgcolor=color.rgb(120,220,140))
+        table.cell(status, 1, 3, na(liveTP) ? "-" : str.tostring(liveTP, format.mintick), text_color=color.black, bgcolor=color.rgb(120,220,140))
+        table.cell(status, 0, 4, "Size", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 4, str.tostring(math.abs(pos)), text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 0, 5, "Open P&L", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 5, (strategy.openprofit >= 0 ? "+$" : "-$") + str.tostring(math.abs(strategy.openprofit), "#.##"), text_color=strategy.openprofit >= 0 ? color.lime : color.red, bgcolor=color.rgb(35,35,35))
+    else
+        table.cell(status, 0, 1, "Sweep setup", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 1, swStateTxt, text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 0, 2, "HTF order flow", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 2, htfBias == 1 ? "Bullish" : htfBias == -1 ? "Bearish" : "Neutral", text_color=htfBias == 1 ? color.lime : htfBias == -1 ? color.red : color.gray, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 0, 3, "Next target above", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 3, na(drawUp) ? "-" : str.tostring(drawUp, format.mintick), text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 0, 4, "Next target below", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 4, na(drawDn) ? "-" : str.tostring(drawDn, format.mintick), text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 0, 5, "Trades today", text_color=color.white, bgcolor=color.rgb(35,35,35))
+        table.cell(status, 1, 5, str.tostring(tradesToday) + " / " + str.tostring(dailyCap), text_color=color.white, bgcolor=color.rgb(35,35,35))
+    // V12 rows (shown in and out of a trade)
+    color rgC = regime == 1 ? color.lime : regime == 2 ? color.aqua : regime == 3 ? color.red : color.gray
+    table.cell(status, 0, 6, "Regime", text_color=color.white, bgcolor=color.rgb(35,35,35))
+    table.cell(status, 1, 6, rgTxt + "  (trend pts " + str.tostring(rgTrendPts) + "/5, ER " + str.tostring(rgKer5, "#.##") + ", CHOP " + str.tostring(rgChop, "#") + ", ATR rank " + str.tostring(rgAtrRank, "#") + "%)" + (v12Parity ? "  PARITY MODE" : ""), text_color=rgC, bgcolor=color.rgb(35,35,35))
+    table.cell(status, 0, 7, "Green-day guard", text_color=color.white, bgcolor=color.rgb(35,35,35))
+    table.cell(status, 1, 7, not gdOnE ? "off" : gdArmed ? "ARMED: day +$" + str.tostring(gdDayClosed, "#") + ", locked $" + str.tostring(gdLockFloor, "#") + ", next risk max $" + str.tostring(math.max(gdCushion, 0), "#") : "arms at +$" + str.tostring(gdArm, "#") + " (day " + (gdDayClosed >= 0 ? "+$" : "-$") + str.tostring(math.abs(gdDayClosed), "#") + ")" + (gdT2E and gdRedDay ? "  |  red day: A-grade only" : ""), text_color=gdArmed ? color.lime : color.white, bgcolor=color.rgb(35,35,35))
+
+plot(cleanChart ? drawUp : na, "Next Target Above", color=color.new(color.teal, 40), linewidth=1, style=plot.style_stepline)
+plot(cleanChart ? drawDn : na, "Next Target Below", color=color.new(color.maroon, 40), linewidth=1, style=plot.style_stepline)
+plot(swShowHTF and swUsePD ? pdh : na, "PDH", color=color.new(color.red, 30), linewidth=1, style=plot.style_stepline)
+plot(swShowHTF and swUsePD ? pdl : na, "PDL", color=color.new(color.green, 30), linewidth=1, style=plot.style_stepline)
+plot(swShowHTF and swUsePW ? pwh : na, "PWH", color=color.new(color.red, 0), linewidth=2, style=plot.style_stepline)
+plot(swShowHTF and swUsePW ? pwl : na, "PWL", color=color.new(color.green, 0), linewidth=2, style=plot.style_stepline)
+plot(swShowHTF and swUseHSW ? htfSH : na, "HTF Swing High", color=color.new(color.maroon, 20), linewidth=1, style=plot.style_circles)
+plot(swShowHTF and swUseHSW ? htfSL : na, "HTF Swing Low", color=color.new(color.teal, 20), linewidth=1, style=plot.style_circles)
+
+bgcolor(shadeSessions ? (inNYOn ? color.new(color.blue, 94) : inLondonOn ? color.new(color.orange, 94) : inAsiaOn ? color.new(color.purple, 94) : na) : na)
+plot(curSess, "Session (1 Asia / 2 London / 3 NY)", display=display.data_window)
+plot(adxValue, "ADX", display=display.data_window)
+plot(stopDistL, "Long Stop Distance", display=display.data_window)
+plot(stopDistS, "Short Stop Distance", display=display.data_window)
+plot(tpDistL, "Long Target Distance", display=display.data_window)
+plot(tpDistS, "Short Target Distance", display=display.data_window)
+plot(mtfBull ? 1 : mtfBear ? -1 : 0, "MTF Trend (1 up / -1 down)", display=display.data_window)
+plot(primBullI >= 0 ? 1 : 0, "Valid Bull FVG Near Price", display=display.data_window)
+plot(primBearI >= 0 ? 1 : 0, "Valid Bear FVG Near Price", display=display.data_window)
+
+// V12 display: Module A bands, Module B opening range, regime tint, and the regime inputs in the data window
+plot(mrOnE and not cleanChart and vwapBars >= mrMinBars and not flatZone ? mrUpIn : na, "VWAP +SD Band", color=color.new(color.orange, 30), linewidth=1, style=plot.style_linebr)
+plot(mrOnE and not cleanChart and vwapBars >= mrMinBars and not flatZone ? mrDnIn : na, "VWAP -SD Band", color=color.new(color.aqua, 30), linewidth=1, style=plot.style_linebr)
+plot(orbOnE and orReady and inOrbT ? orH : na, "Opening Range High", color=color.new(color.fuchsia, 20), linewidth=1, style=plot.style_linebr)
+plot(orbOnE and orReady and inOrbT ? orL : na, "Opening Range Low", color=color.new(color.fuchsia, 20), linewidth=1, style=plot.style_linebr)
+bgcolor(rgShade and not cleanChart ? (regime == 1 ? color.new(color.green, 92) : regime == 2 ? color.new(color.blue, 94) : regime == 3 ? color.new(color.red, 90) : na) : na)
+plot(regime, "Regime (1 Trend / 2 Balanced / 3 Chop)", display=display.data_window)
+plot(rgTrendPts, "Regime Trend Points (of 5)", display=display.data_window)
+plot(rgKer5, "Efficiency Ratio 5m", display=display.data_window)
+plot(rgKerH, "Efficiency Ratio HTF (previous bar)", display=display.data_window)
+plot(rgChop, "Choppiness Index", display=display.data_window)
+plot(rgAtrRank, "ATR Rank %", display=display.data_window)
+plot(vwapSd, "Session VWAP SD", display=display.data_window)
+plot(m1Delta, "1m Volume Delta (this bar)", display=display.data_window)
+
+// ===== 22. CONFIGURATION WARNINGS =====
+var label warnLabel = na
+
+if barstate.islast
+    label.delete(warnLabel)
+
+    string warnText = ""
+
+    if not timeframe.isminutes or timeframe.multiplier != 5
+        warnText := "Designed for the 5-minute chart"
+
+    if not (useNY or useLondon or useAsia)
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "No session is enabled: turn on Asia, London or New York"
+
+    if not mtfValid
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Confirmation timeframes must be higher than the chart timeframe"
+
+    if not costInputsMatch
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Cost inputs differ from strategy() defaults. Verify Properties."
+
+    if ctOn and (ctKey == "XXXX" or ctAcct == "XXXX")
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Automation: type your CrossTrade key and Tradovate account name (settings group 14)"
+
+    if ctOn and usePartial
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Partial profit is not supported with the CrossTrade alerts: turn it off (group 11)"
+
+    if orderQtyL <= 0 and orderQtyS <= 0 and not gdArmed and not lucStop and not lucPassed
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Order quantity is 0: lower the Quantity Step, or raise Max Notional Exposure."
+
+    if useBreakEven and beR >= rewardRisk and not ladOnE
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Break-even (" + str.tostring(beR) + "R) is not below the " + str.tostring(rewardRisk) + "R target: it never fires. Use the V12 ladder (group 16)."
+
+    if (mrOnE or orbOnE) and not rgOn
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "V12 modules are on but the regime engine is off (group 17): they then ignore the regime."
+
+    if lbOn and lbModeE == "5m close confirm" and lbConfEndMin <= 60
+        warnText += (str.length(warnText) > 0 ? "\n" : "") + "London breakout close-confirm window ends before it starts (group 20)."
+
+    if str.length(warnText) > 0
+        warnLabel := label.new(bar_index, high, warnText, style=label.style_label_down, color=color.orange, textcolor=color.black)
