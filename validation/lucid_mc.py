@@ -56,7 +56,7 @@ _COLS = {
     "time": lambda n: "date" in n or n.startswith("time"),
     "price": lambda n: n.startswith("price"),
     "qty": lambda n: ("contracts" in n or "qty" in n or "quantity" in n) and "%" not in n and "value" not in n,
-    "pnl": lambda n: (("netpl" in n or n.startswith("profit") or n.startswith("pl") or "netprofit" in n)
+    "pnl": lambda n: (("netpl" in n or "pnl" in n or n.startswith("profit") or n.startswith("pl") or "netprofit" in n)
                       and "%" not in n and "cum" not in n),
     "runup": lambda n: ("runup" in n or "favorable" in n) and "%" not in n,
     "adverse": lambda n: ("drawdown" in n or "adverse" in n) and "%" not in n,
@@ -206,7 +206,15 @@ def load_trades(path: str, csv_tz: str = NY, roll_hour: int = 18, verbose: bool 
     tr["mfe_pc"] = np.where(tr["runup"].notna(), tr["runup"] / tr["qty"], np.maximum(tr["pnl_pc"], 0.0))
     tr.attrs.update(path=path, n_open=n_open, synthetic=bool(synthetic), r_tagged=float(tagged.mean()),
                     r_unit_est=est_unit, has_excursions=bool(tr["adverse"].notna().any()))
+    # the script flattens at 16:15 New York: flattens stamped at another hour mean the export is in another time zone
+    eod = tr.loc[tr["exit_signal"].str.contains("EOD", na=False), "exit_time"]
+    if len(eod) and (eod.dt.hour != 16).mean() > 0.5:
+        hrs = sorted(set(eod.dt.strftime("%H:%M")))
+        tr.attrs["tz_warning"] = (f"'EOD Flat' exits read as {', '.join(hrs)} New York, not 16:15: the export's times are "
+                                  f"probably not New York. Re-run with --csv-tz UTC (or your chart's time zone).")
     if verbose:
+        if tr.attrs.get("tz_warning"):
+            print("WARNING: " + tr.attrs["tz_warning"])
         if synthetic:
             print("!" * 100 + "\n!!  SYNTHETIC TEST DATA - NOT A BACKTEST. Numbers below only test this tool.\n" + "!" * 100)
         print(f"loaded {len(tr)} closed trades from {path}  (open/unfinished skipped: {n_open}; "

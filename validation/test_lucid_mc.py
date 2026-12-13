@@ -64,6 +64,23 @@ def test_loader_old_format():
     assert tr.iloc[0]["session"] == "London"
 
 
+NEWEST_FMT = """Trade number,Type,Date and time,Signal,Price USD,Size (qty),Size (value),Net PnL USD,Return %,Commission USD,Favorable excursion USD,Favorable excursion %,Adverse excursion USD,Adverse excursion %,Cumulative PnL USD,Cumulative PnL %,Duration (bars)
+1,Exit short,2026-10-19 18:05,Short Stop Loss,4168,2,83230,-134,-0.16,4,116,0.14,-132,-0.16,-134,-0.54,21
+1,Entry short,2026-10-19 16:20,Pullback |R125 B,4161.5,2,83230,-134,-0.16,4,116,0.14,-132,-0.16,-134,-0.54,21
+2,Exit short,2026-10-20 20:15,EOD Flat,4141.6,1,41416,-2,0.00,2,42,0.10,-42,-0.10,-136,-0.36,29
+2,Entry short,2026-10-20 17:50,Zone |R62 B,4141.6,1,41416,-2,0.00,2,42,0.10,-42,-0.10,-136,-0.36,29
+"""
+
+
+def test_loader_newest_format_and_utc():
+    p = _write(NEWEST_FMT, "newest.csv")
+    tr = L.load_trades(p, verbose=False)
+    assert list(tr["pnl"]) == [-134.0, -2.0] and "tz_warning" in tr.attrs   # read as New York: flatten at 20:15
+    tr = L.load_trades(p, csv_tz="UTC", verbose=False)
+    assert "tz_warning" not in tr.attrs and tr.iloc[1]["exit_time"].strftime("%H:%M") == "16:15"
+    assert str(tr.iloc[0]["day"]) == "2026-10-19" and tr.iloc[0]["session"] == "NY"   # 16:20 UTC = 12:20 NY
+
+
 def test_trading_day_roll():
     ts = pd.Series(pd.to_datetime(["2026-12-06 18:05", "2026-12-04 16:10", "2026-12-07 23:30", "2026-12-08 17:59"])
                    ).dt.tz_localize(L.NY)
