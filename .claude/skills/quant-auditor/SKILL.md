@@ -22,5 +22,7 @@ description: Audits TradingView exported CSV trade logs using Python for Monte C
 5. Recommend **one targeted filter update at a time** to avoid curve-fitting. Re-export and re-audit after each change.
 
 ## Notes
-- TradingView exports times in the chart's timezone; pass `--tz-offset <hours>` to convert to UTC if the chart was not set to UTC.
+- TradingView exports times in the chart's timezone. Pass `--source-tz <IANA zone>` if the chart is not on UTC, and `--report-tz America/New_York --day-roll 18` to break hours and trading days down the way CME/Lucid count them (DST-safe).
+- The report also covers P&L by entry signal, by side, per contract, and daily green/red counts with best-day share (consistency rules).
+- Closed-trade max DD can be below TradingView's figure, which includes open-trade drawdown.
 - Flag sample sizes under 100 trades as statistically weak.

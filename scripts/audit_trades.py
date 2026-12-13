@@ -25,13 +25,14 @@ import pandas as pd
 # Column detection
 # --------------------------------------------------------------------------- #
 COLUMN_CANDIDATES = {
-    "trade": ["Trade #", "Trade", "Trade No"],
+    "trade": ["Trade #", "Trade number", "Trade No", "Trade"],
     "type": ["Type"],
     "datetime": ["Date/Time", "Date and time", "Date Time", "Time"],
     "price": ["Price USD", "Price"],
     "contracts": ["Contracts", "Quantity", "Position size (qty)", "Size (qty)", "Qty"],
-    "profit": ["Net P&L USD", "Profit USD", "Net P&L", "Profit"],
-    "profit_pct": ["Net P&L %", "Profit %"],
+    "profit": ["Net P&L USD", "Net PnL USD", "Profit USD", "Net P&L", "Net PnL", "Profit"],
+    "profit_pct": ["Net P&L %", "Net PnL %", "Profit %", "Return %"],
+    "signal": ["Signal"],
     "runup": ["Run-up USD", "Favorable excursion USD", "Run-up", "Run-up %"],
     "drawdown": ["Drawdown USD", "Adverse excursion USD", "Drawdown", "Drawdown %"],
 }
@@ -76,7 +77,7 @@ def to_number(series: pd.Series) -> pd.Series:
 # --------------------------------------------------------------------------- #
 # Loading
 # --------------------------------------------------------------------------- #
-def load_trades(path: str, tz_offset: float) -> pd.DataFrame:
+def load_trades(path: str, tz_offset: float, source_tz: str, report_tz: str) -> pd.DataFrame:
     try:
         raw = pd.read_csv(path, sep=None, engine="python", encoding="utf-8-sig")
     except Exception as exc:  # noqa: BLE001
@@ -95,6 +96,9 @@ def load_trades(path: str, tz_offset: float) -> pd.DataFrame:
     df["_dt"] = pd.to_datetime(df[cols["datetime"]], errors="coerce")
     if tz_offset:
         df["_dt"] = df["_dt"] - pd.Timedelta(hours=tz_offset)
+    if source_tz != report_tz:
+        df["_dt"] = (df["_dt"].dt.tz_localize(source_tz, ambiguous="NaT", nonexistent="NaT")
+                     .dt.tz_convert(report_tz).dt.tz_localize(None))
 
     is_exit = df["_type"].str.startswith("exit")
     is_entry = df["_type"].str.startswith("entry")
@@ -113,14 +117,18 @@ def load_trades(path: str, tz_offset: float) -> pd.DataFrame:
 
     # Pair entry times by Trade #
     out["entry_time"] = pd.NaT
+    out["exit_signal"] = exits[cols["signal"]].astype(str).values if cols["signal"] else ""
+    out["entry_signal"] = ""
     if cols["trade"] is not None:
         out["trade_id"] = exits[cols["trade"]].values
         entries = df[is_entry].drop_duplicates(subset=cols["trade"], keep="first")
         entry_map = dict(zip(entries[cols["trade"]], entries["_dt"]))
         out["entry_time"] = out["trade_id"].map(entry_map)
+        if cols["signal"]:
+            out["entry_signal"] = out["trade_id"].map(dict(zip(entries[cols["trade"]], entries[cols["signal"]].astype(str))))
         # Open trades appear with Type "Exit" + Signal "Open" in some exports; drop them
-        if "Signal" in exits.columns:
-            open_mask = exits["Signal"].astype(str).str.strip().str.lower().eq("open")
+        if cols["signal"]:
+            open_mask = exits[cols["signal"]].astype(str).str.strip().str.lower().eq("open")
             out = out[~open_mask.values]
     else:
         out["trade_id"] = np.arange(1, len(out) + 1)
@@ -183,7 +191,7 @@ def line(char: str = "=") -> str:
     return char * 64
 
 
-def report(df: pd.DataFrame, path: str, mc_runs: int, seed: int | None) -> None:
+def report(df: pd.DataFrame, path: str, mc_runs: int, seed: int | None, report_tz: str, day_roll: int) -> None:
     pnl = df["pnl"].to_numpy(dtype=float)
     n = len(pnl)
     wins, losses = pnl[pnl > 0], pnl[pnl < 0]
@@ -230,6 +238,10 @@ def report(df: pd.DataFrame, path: str, mc_runs: int, seed: int | None) -> None:
     print(f" Sharpe (trade)  : {sharpe:.3f}" if np.isfinite(sharpe) else " Sharpe (trade)  : n/a")
     print(f" Sortino (trade) : {sortino:.3f}" if np.isfinite(sortino) else " Sortino (trade) : n/a")
     print(f" Max Consec L/W  : {max_cl} / {max_cw}")
+    if df["contracts"].notna().all() and (df["contracts"] > 0).all():
+        per_c = df["pnl"] / df["contracts"]
+        print(f" Expectancy/ctr  : {fmt_money(per_c.mean())} per contract  (sizes used: "
+              f"{', '.join(str(int(c)) for c in sorted(df['contracts'].unique()))})")
     if df["mae"].notna().any():
         print(f" Avg Adverse Exc : {fmt_money(df['mae'].mean())}   Avg Run-up: {fmt_money(df['runup'].mean())}")
 
@@ -252,13 +264,13 @@ def report(df: pd.DataFrame, path: str, mc_runs: int, seed: int | None) -> None:
     time_col = "entry_time" if df["entry_time"].notna().any() else "exit_time"
     if df[time_col].notna().any():
         print(line("-"))
-        print(f" P&L BY HOUR OF DAY (UTC, by {time_col.replace('_', ' ')})")
+        print(f" P&L BY HOUR OF DAY ({report_tz}, by {time_col.replace('_', ' ')})")
         print(line("-"))
-        hourly = bucket_table(df, df[time_col].dt.hour, "hour_utc")
+        hourly = bucket_table(df, df[time_col].dt.hour, "hour")
         print(hourly.to_string())
-        leaks = hourly[(hourly["net_pnl"] < 0) & (hourly["trades"] >= 5)].sort_values("net_pnl")
+        leaks = hourly[(hourly["net_pnl"] < -leak_threshold(df)) & (hourly["trades"] >= 5)].sort_values("net_pnl")
         if not leaks.empty:
-            print(f"\n Leaking hours (net < 0, >= 5 trades): {', '.join(f'{h:02d}:00' for h in leaks.index)}")
+            print(f"\n Leaking hours (net loss > 1 avg loser, >= 5 trades): {', '.join(f'{h:02d}:00' for h in leaks.index)}")
 
     if df["duration_min"].notna().any():
         print(line("-"))
@@ -269,29 +281,63 @@ def report(df: pd.DataFrame, path: str, mc_runs: int, seed: int | None) -> None:
         dur = pd.cut(df["duration_min"], bins=bins, labels=labels)
         print(bucket_table(df, dur, "duration").to_string())
 
+    if (df["entry_signal"] != "").any():
+        print(line("-"))
+        print(" P&L BY ENTRY SIGNAL")
+        print(line("-"))
+        fam = df["entry_signal"].str.split(" ").str[0]
+        print(bucket_table(df, fam, "signal").sort_values("net_pnl").to_string())
+
+    print(line("-"))
+    print(" P&L BY SIDE")
+    print(line("-"))
+    print(bucket_table(df, df["side"], "side").to_string())
+
+    if df["exit_time"].notna().any():
+        print(line("-"))
+        roll_txt = f", day starts {day_roll:02d}:00" if day_roll else ""
+        print(f" DAILY P&L (by exit, {report_tz}{roll_txt})")
+        print(line("-"))
+        day = (df["exit_time"] + pd.Timedelta(hours=24 - day_roll if day_roll else 0)).dt.date
+        daily = df.groupby(day)["pnl"].sum()
+        green, red = int((daily > 0).sum()), int((daily < 0).sum())
+        print(f" Days traded     : {len(daily)}  (green {green} / red {red} / flat {len(daily) - green - red})")
+        print(f" Avg / median day: {fmt_money(daily.mean())} / {fmt_money(daily.median())}")
+        print(f" Best / worst day: {fmt_money(daily.max())} ({daily.idxmax()}) / {fmt_money(daily.min())} ({daily.idxmin()})")
+        if net > 0:
+            print(f" Best day share  : {daily.max() / net * 100:.1f}% of net profit")
+        print(f" Trades per day  : {n / len(daily):.2f}")
+
     print(line("-"))
     print(" ONE-AT-A-TIME RECOMMENDATION")
     print(line("-"))
-    print(" " + recommend(df, time_col))
+    print(" " + recommend(df, time_col, report_tz))
     print(line())
 
 
-def recommend(df: pd.DataFrame, time_col: str) -> str:
+def leak_threshold(df: pd.DataFrame) -> float:
+    """A bucket only counts as a leak if it lost more than one average losing trade."""
+    losses = df.loc[df["pnl"] < 0, "pnl"]
+    return float(-losses.mean()) if len(losses) else 0.0
+
+
+def recommend(df: pd.DataFrame, time_col: str, report_tz: str) -> str:
     """Pick the single largest, statistically non-trivial leak to address next."""
+    thr = leak_threshold(df)
     candidates: list[tuple[float, str]] = []
     if df[time_col].notna().any():
         h = bucket_table(df, df[time_col].dt.hour, "h")
-        h = h[(h["trades"] >= 5) & (h["net_pnl"] < 0)]
+        h = h[(h["trades"] >= 5) & (h["net_pnl"] < -thr)]
         if not h.empty:
             worst = h["net_pnl"].idxmin()
             candidates.append(
                 (h.loc[worst, "net_pnl"],
-                 f"Block entries during {worst:02d}:00-{worst + 1:02d}:00 UTC "
+                 f"Block entries during {worst:02d}:00-{(worst + 1) % 24:02d}:00 {report_tz} "
                  f"({int(h.loc[worst, 'trades'])} trades, net {fmt_money(h.loc[worst, 'net_pnl'])}).")
             )
     for side in ("long", "short"):
         s = df[df.side == side]["pnl"]
-        if len(s) >= 10 and s.sum() < 0:
+        if len(s) >= 10 and s.sum() < -thr:
             candidates.append((s.sum(), f"Disable or add an HTF trend filter for {side}s "
                                          f"({len(s)} trades, net {fmt_money(s.sum())})."))
     if not candidates:
@@ -306,12 +352,18 @@ def main() -> None:
     ap.add_argument("csv", help="Path to TradingView List of Trades CSV")
     ap.add_argument("--tz-offset", type=float, default=0.0,
                     help="Chart timezone offset from UTC in hours (e.g. -5 for New York EST). Default 0 (UTC).")
+    ap.add_argument("--source-tz", default="UTC",
+                    help="IANA timezone the CSV times are in (the chart's timezone). Default UTC.")
+    ap.add_argument("--report-tz", default="UTC",
+                    help="IANA timezone for hour/day breakdowns, e.g. America/New_York. Default UTC.")
+    ap.add_argument("--day-roll", type=int, default=0,
+                    help="Hour (report tz) the trading day starts, e.g. 18 for CME futures. Default 0.")
     ap.add_argument("--mc-runs", type=int, default=1000, help="Monte Carlo iterations (default 1000)")
     ap.add_argument("--seed", type=int, default=None, help="Random seed for reproducible Monte Carlo")
     args = ap.parse_args()
 
-    trades = load_trades(args.csv, args.tz_offset)
-    report(trades, args.csv, args.mc_runs, args.seed)
+    trades = load_trades(args.csv, args.tz_offset, args.source_tz, args.report_tz)
+    report(trades, args.csv, args.mc_runs, args.seed, args.report_tz, args.day_roll)
 
 
 if __name__ == "__main__":
