@@ -10,6 +10,11 @@ strategy("Gold 24h Sessions MTF Zones + FVG Reader V12.0 Lucid", overlay=true, i
 //   Since Dec 13 the defaults reproduce V11.0r trade for trade (ladder, green-day guard, red-day rule and the
 //   account anchor are OFF: on V11.0r's data they can only remove trades), plus ONE change: +1 micro on sweep
 //   trades (group 21). On the Parity trades that is +$8,508 -> +$9,704, max DD $446 -> $569, green days 74%.
+//   Dec 13 run of that build: 60 trades, +$9,011, open DD $569 (closed $410). Eval account then had $719 left above
+//   the floor, so the eval build (Dec 13 late) adds: sweep extra micro FUNDED ONLY, eval risk per trade capped at 25%
+//   of the room above the floor, and no trade whose full stop would leave under $150 above the floor (group 13).
+//   Eval sim from the real account ($317 profit, $719 room): pass 83% either way; with 20% of winners turned into
+//   losers and 25% worse fills, pass 57% (old) -> 67% (new), because the size shrinks instead of freezing at the buffer.
 //   The DLL cap, the eval day cap and every Lucid limit still apply after the extra micro.
 //   Optional changes (OFF unless noted; test each against Parity before using it):
 //   1) Profit-lock ladder (now OFF): the V11 break-even (2.0R) never fired on 2R targets, because the target fills at 2R first.
@@ -360,6 +365,8 @@ lucDLLBuf = input.float(50, "Daily Loss Limit: Safety Buffer $", minval=0, step=
 lucDownUsd = input.float(300, "Use The Smaller Size When This $ Below The Equity Peak", minval=0, step=50, group=gLU, display=display.none)
 lucLockAt = input.float(100, "Floor Locks At Start Balance + $ (Lucid: $100; 0 = keeps trailing)", minval=0, step=50, group=gLU, display=display.none)
 lucBuffer = input.float(250, "Safety: No New Trades Within $ Of The Floor", minval=0, step=25, group=gLU, display=display.none)
+lucRoomPct = input.float(25, "Eval: Max Risk Per Trade, % Of Room Above The Floor (0 = off; V12 Dec 13)", minval=0, maxval=100, step=5, group=gLU, display=display.none)
+lucKeep = input.float(150, "Never Let A Full Stop Leave Less Than This $ Above The Floor (0 = off; V12 Dec 13)", minval=0, step=25, group=gLU, display=display.none)
 lucDayCap = input.float(620, "Eval Only: Daily Profit Cap $ (just under 50% of the $1,250 target; 0 = off)", minval=0, step=25, group=gLU, display=display.none)
 lucCushOn = input.bool(true, "Funded Only: Size Each Trade By % Of Room Above The Floor", group=gLU, display=display.none)
 lucCushPct = input.float(15, "Funded Only: Risk % Of Room Per Trade", minval=1, maxval=50, step=1, group=gLU, display=display.none)
@@ -544,8 +551,9 @@ kPriorN = input.float(20, "Kelly: Prior Strength (trades)", minval=1, step=1, gr
 kPriorW = input.float(0.55, "Kelly: Prior Win Rate", minval=0.05, maxval=0.95, step=0.01, group=gGD, display=display.none)
 kPriorWinR = input.float(1.6, "Kelly: Prior Average Win (R; average loss prior = 1R)", minval=0.5, step=0.1, group=gGD, display=display.none)
 kMaxC = input.int(4, "Kelly: Max Micros", minval=1, maxval=20, group=gGD, display=display.none)
-swBoost = input.int(1, "Sweep Trades: Extra Micros (Dec 13 test: +1 = +$1,196, DD $446 -> $569; 0 = V11.0r)", minval=0, maxval=4, group=gGD, display=display.none)
+swBoost = input.int(1, "Sweep Trades: Extra Micros (Dec 13 test: +1 = +$503 net, open DD $446 -> $569; 0 = V11.0r)", minval=0, maxval=4, group=gGD, display=display.none)
 swBoostMax = input.int(4, "Sweep Trades: Max Micros After The Extra", minval=1, maxval=20, group=gGD, display=display.none)
+swBoostFundOnly = input.bool(true, "Sweep Extra Micros: Funded Phase Only (the eval's $1,000 room is too small for it)", group=gGD, display=display.none)
 statFrom = input.time(timestamp("18 Oct 2026 18:00 -0400"), "Green-Day Statistics From (set to your backtest start)", group=gGD, display=display.none)
 
 // V12 effective switches: Parity Mode turns every V12 change off
@@ -2087,9 +2095,10 @@ if boostMixedE and mixedS and orderQtyS > 0
 
 // Sweep size boost: sweeps are the best engine (Oct 19-Dec 11: 6 trades, 83% win, 3.1R a trade). Added before the
 // DLL cap and the eval day-cap trim below, so those limits still apply to the bigger size.
-if v12 and swBoost > 0 and isSweepL and orderQtyL > 0
+swBoostOK = v12 and swBoost > 0 and (not swBoostFundOnly or not lucidOn or lucPhase == "Funded")
+if swBoostOK and isSweepL and orderQtyL > 0
     orderQtyL := math.max(orderQtyL, math.min(orderQtyL + swBoost * qtyStep, swBoostMax))
-if v12 and swBoost > 0 and isSweepS and orderQtyS > 0
+if swBoostOK and isSweepS and orderQtyS > 0
     orderQtyS := math.max(orderQtyS, math.min(orderQtyS + swBoost * qtyStep, swBoostMax))
 
 // Red-day protocol: after a loss leaves the day red, the next trade must be A-grade; optional risk cap vs that trade
@@ -2119,6 +2128,19 @@ lucDllRoom = lucDLL - lucDLLBuf + (strategy.equity - lucDayStart)
 if lucDllOn
     orderQtyL := math.min(orderQtyL, math.max(0, math.floor(lucDllRoom / (stopDistL * pointValue))))
     orderQtyS := math.min(orderQtyS, math.max(0, math.floor(lucDllRoom / (stopDistS * pointValue))))
+
+// V12 (Dec 13) floor-room caps. Eval: one trade never risks more than the set % of the room above the trailing floor,
+// so a losing streak shrinks the size instead of walking into the floor. Both phases: a full stop (plus costs)
+// must still leave the set $ above the floor, otherwise the size shrinks, or the trade is skipped.
+lucRoomCapOn = lucidOn and lucStarted and lucPhase == "Evaluation" and lucRoomPct > 0
+if lucRoomCapOn and orderQtyL > 0
+    orderQtyL := math.min(orderQtyL, math.max(qtyStep, math.floor(lucRoom * lucRoomPct / 100 / (stopDistL * pointValue + rtCostPM) / qtyStep) * qtyStep))
+if lucRoomCapOn and orderQtyS > 0
+    orderQtyS := math.min(orderQtyS, math.max(qtyStep, math.floor(lucRoom * lucRoomPct / 100 / (stopDistS * pointValue + rtCostPM) / qtyStep) * qtyStep))
+lucKeepOn = lucidOn and lucStarted and lucKeep > 0
+if lucKeepOn
+    orderQtyL := math.min(orderQtyL, math.max(0, math.floor((lucRoom - lucKeep) / (stopDistL * pointValue + rtCostPM) / qtyStep) * qtyStep))
+    orderQtyS := math.min(orderQtyS, math.max(0, math.floor((lucRoom - lucKeep) / (stopDistS * pointValue + rtCostPM) / qtyStep) * qtyStep))
 
 // Eval daily profit cap: targets are trimmed so a day can't go past the cap, and no new trades once it is reached
 lucCapOn = lucidOn and lucPhase == "Evaluation" and lucDayCap > 0
@@ -2282,8 +2304,8 @@ if lbPlaceNow
     float remS = lucCapOn ? (lucGoalOn ? math.min(lucRemain, math.max(lucNeed + 15, lbRS * pointValue)) : lucRemain) : 1e9
     lbTL := math.min(lbRR * lbRL, remL / pointValue)
     lbTS := math.min(lbRR * lbRS, remS / pointValue)
-    bool okL = lbRL * pointValue <= lbMaxRisk and (not lucDllOn or lbRL * pointValue <= lucDllRoom) and lbTL >= lbRL and (not gdArmed or lbRL * pointValue + rtCostPM <= gdCushion)
-    bool okS = lbRS * pointValue <= lbMaxRisk and (not lucDllOn or lbRS * pointValue <= lucDllRoom) and lbTS >= lbRS and (not gdArmed or lbRS * pointValue + rtCostPM <= gdCushion)
+    bool okL = lbRL * pointValue <= lbMaxRisk and (not lucKeepOn or lbRL * pointValue + rtCostPM <= lucRoom - lucKeep) and (not lucDllOn or lbRL * pointValue <= lucDllRoom) and lbTL >= lbRL and (not gdArmed or lbRL * pointValue + rtCostPM <= gdCushion)
+    bool okS = lbRS * pointValue <= lbMaxRisk and (not lucKeepOn or lbRS * pointValue + rtCostPM <= lucRoom - lucKeep) and (not lucDllOn or lbRS * pointValue <= lucDllRoom) and lbTS >= lbRS and (not gdArmed or lbRS * pointValue + rtCostPM <= gdCushion)
     if okL or okS
         gdLastRisk := math.max(okL ? lbRL : 0.0, okS ? lbRS : 0.0) * pointValue
     if okL

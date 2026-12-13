@@ -282,7 +282,7 @@ and closed-plus-open profit) once that reaches $150.
 ## 3. Recommended settings
 
 Since the Dec 13 parity test, the V12 defaults reproduce V11.0r trade for trade, plus one change: +1 micro on
-sweep trades (group 21). The ladder, the account anchor, the Green-Day Guard and the red-day rule are off: on
+sweep trades (group 21; funded only since the Dec 13 eval update, which also caps eval risk at 25% of the room above the floor and keeps $150 above it). The ladder, the account anchor, the Green-Day Guard and the red-day rule are off: on
 V11.0r's Oct 19 – Dec 11 data they could only remove or shrink winning trades. Each one stays available to test.
 
 ### 3.1 Lucid evaluation (50% consistency)
@@ -295,6 +295,8 @@ V11.0r's Oct 19 – Dec 11 data they could only remove or shrink winning trades.
 | 13 | Daily profit cap | $620 | Just under 50% of $1,250, so one day can never break consistency |
 | 13 | Aim only for what is left / stop once passed | on / on | |
 | 13 | DLL / buffer / floor buffer | $600 / $50 / $250 | |
+| 13 | Eval: max risk per trade, % of room above the floor | 25% | Dec 13 eval sim from the live account ($719 room): pass 83% (unchanged); stressed (20% of winners become losers, 25% worse fills) 57% → 67%. |
+| 13 | Keep above the floor after a full stop | $150 | A trade whose full stop would leave less is shrunk or skipped (London breakout too). |
 | 16 | Parity Mode | off | |
 | 16 | Anchor gates to the account | off | Keeps the live alert identical to V11.0r; test before using |
 | 16 | Profit-lock ladder | **off** | Failed step 2 on Dec 13: vs Parity (Oct 19–Dec 11) it cut 9 shared trades by $1,831, 8 of which reached 2R, and the smaller equity then triggered the V11 drawdown guard and 1-micro sizing. |
@@ -305,7 +307,7 @@ V11.0r's Oct 19 – Dec 11 data they could only remove or shrink winning trades.
 | 15/20 | London breakout | off; when tested: "5m close confirm", compression 0.45, failed-break exit on | |
 | 21 | Green-Day Guard | off | Removed winning trades in the Dec 13 test |
 | 21 | Red-day protocol | off | Same |
-| 21 | Sweep extra micros | +1, max 4 | Dec 13 parity trades: +$1,196, max DD $446 → $569, green days unchanged (74%). Only 6 sweep trades: re-check on a longer backtest. |
+| 21 | Sweep extra micros | +1, max 4, **funded only** | Dec 13 backtest: +$503 net (+$9,011 vs +$8,508), open DD $446 → $569; in the eval three of the six boosted sweeps hit the $620 day cap anyway, so it is funded only. Only 6 sweep trades: re-check on a longer backtest. |
 | 21 | Kelly, Lucid multipliers, day-done, open lock | off | |
 
 ### 3.2 Lucid funded
