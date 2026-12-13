@@ -281,8 +281,9 @@ and closed-plus-open profit) once that reaches $150.
 
 ## 3. Recommended settings
 
-V12 defaults are the protective set: the ladder, account-anchored gates, the Green-Day Guard and the red-day A-grade
-rule are on; everything that adds trades is off. Turn on a module only after it passes section 6.
+Since the Dec 13 parity test, the V12 defaults reproduce V11.0r trade for trade, plus one change: +1 micro on
+sweep trades (group 21). The ladder, the account anchor, the Green-Day Guard and the red-day rule are off: on
+V11.0r's Oct 19 – Dec 11 data they could only remove or shrink winning trades. Each one stays available to test.
 
 ### 3.1 Lucid evaluation (50% consistency)
 
@@ -295,15 +296,16 @@ rule are on; everything that adds trades is off. Turn on a module only after it 
 | 13 | Aim only for what is left / stop once passed | on / on | |
 | 13 | DLL / buffer / floor buffer | $600 / $50 / $250 | |
 | 16 | Parity Mode | off | |
-| 16 | Anchor gates to the account | on | |
+| 16 | Anchor gates to the account | off | Keeps the live alert identical to V11.0r; test before using |
 | 16 | Profit-lock ladder | **off** | Failed step 2 on Dec 13: vs Parity (Oct 19–Dec 11) it cut 9 shared trades by $1,831, 8 of which reached 2R, and the smaller equity then triggered the V11 drawdown guard and 1-micro sizing. |
 | 16 | Time-decay exit | off | |
 | 11 | Mixed signals | Skip (V11.0r) | Until `wfo` says otherwise |
 | 17 | Regime engine | on (routes modules only); block core in Chop off | |
 | 18/19 | Modules A/B | off | Test order in 6.3 |
 | 15/20 | London breakout | off; when tested: "5m close confirm", compression 0.45, failed-break exit on | |
-| 21 | Green-Day Guard | on, $150, 50%, ×0.5 | |
-| 21 | Red-day protocol | on, risk cap 1.0 | |
+| 21 | Green-Day Guard | off | Removed winning trades in the Dec 13 test |
+| 21 | Red-day protocol | off | Same |
+| 21 | Sweep extra micros | +1, max 4 | Dec 13 parity trades: +$1,196, max DD $446 → $569, green days unchanged (74%). Only 6 sweep trades: re-check on a longer backtest. |
 | 21 | Kelly, Lucid multipliers, day-done, open lock | off | |
 
 ### 3.2 Lucid funded
@@ -315,7 +317,7 @@ Same as the evaluation except:
 | 13 | Phase | Funded | |
 | 13 | Room sizing | on, 15%, 2–4 micros | V11.0r. Also test min 1: the 2-micro minimum dominates while the room is under ~$1,350 at a 10-point stop. |
 | 13 | Simulate payouts | on | |
-| 21 | Green-Day Guard | on, arm **$200**, lock 50% (design value: test against $150) | Lucid payouts need 5 days of $100+, so the $100+ day is the funded KPI. At $200 × 50% the lock is ≥ $100: once armed, the day stays a payout day. At $150 the lock is only $75. |
+| 21 | Green-Day Guard | off for now; if tested: arm **$200**, lock 50% | Lucid payouts need 5 days of $100+, so the $100+ day is the funded KPI. At $200 × 50% the lock is ≥ $100: once armed, the day stays a payout day. At $150 the lock is only $75. |
 | 21 | Kelly | optional, only after 40+ funded trades, ¼ Kelly, max 4 micros | Compare against 15% of room with `compare --rule profit` |
 
 ### 3.3 Parity baseline (for every A/B test)

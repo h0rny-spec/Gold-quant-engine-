@@ -7,8 +7,11 @@ strategy("Gold 24h Sessions MTF Zones + FVG Reader V12.0 Lucid", overlay=true, i
 //   Dec 13 test vs Parity (Oct 19-Dec 11): V12 defaults +$1,801 / DD $709 vs Parity +$8,508 / DD $446.
 //   The ladder closed 9 shared trades early (8 would have hit the 2R target): -$1,831 directly, and the smaller
 //   equity then triggered the V11 drawdown guard and 1-micro sizing, which skipped or shrank later winners.
-//   The ladder is now OFF by default. The guard and red-day rule are still ON: test them with the ladder off.
-//   Fixes and protective changes (ON by default unless noted):
+//   Since Dec 13 the defaults reproduce V11.0r trade for trade (ladder, green-day guard, red-day rule and the
+//   account anchor are OFF: on V11.0r's data they can only remove trades), plus ONE change: +1 micro on sweep
+//   trades (group 21). On the Parity trades that is +$8,508 -> +$9,704, max DD $446 -> $569, green days 74%.
+//   The DLL cap, the eval day cap and every Lucid limit still apply after the extra micro.
+//   Optional changes (OFF unless noted; test each against Parity before using it):
 //   1) Profit-lock ladder (now OFF): the V11 break-even (2.0R) never fired on 2R targets, because the target fills at 2R first.
 //      Ladder: at 1.25R lock +0.2R, at 1.6R lock +0.8R, at 2.2R lock +1.5R (sweeps and HTF-draw targets only).
 //      No partial fills, so every exit is still one full CLOSEPOSITION and the Tradovate bracket stays the backstop.
@@ -425,7 +428,7 @@ noWestLongs = input.bool(false, "No Longs 3:00 AM - 5:00 PM New York (gold tends
 // ===== 16-21. V12.0 INPUTS =====
 gV12 = "16 - V12.0: Parity, Core Fixes, Exits"
 v12Parity = input.bool(false, "V11.0r Parity Mode (turns EVERY V12 change off: use it for A/B tests)", group=gV12, display=display.none)
-v12Anchor = input.bool(true, "Anchor % Risk Gate, Daily Loss % And Drawdown Guard To The Account After Account Start", group=gV12, display=display.none)
+v12Anchor = input.bool(false, "Anchor % Risk Gate, Daily Loss % And Drawdown Guard To The Account After Account Start", group=gV12, display=display.none)
 ladOn = input.bool(false, "Profit-Lock Ladder (OFF: cost $1,831 on 9 trades, Oct 19-Dec 11 vs Parity)", group=gV12, display=display.none)
 lad1R = input.float(1.25, "Ladder Step 1: When The Trade Reaches (R)", minval=0.25, step=0.05, group=gV12, display=display.none)
 lad1Lock = input.float(0.20, "Ladder Step 1: Lock (R)", minval=0, step=0.05, group=gV12, display=display.none)
@@ -523,13 +526,13 @@ lbFailOn = input.bool(true, "Exit When Price Closes Back Inside The Range (faile
 lbFailFrac = input.float(0.25, "Failed-Break Exit: Back Inside By This Share Of The Range", minval=0, maxval=1, step=0.05, group=gLB2, display=display.none)
 
 gGD = "21 - V12.0: Green-Day Guard & Sizing"
-gdOn = input.bool(true, "Green-Day Guard (a green day cannot be traded back to red)", group=gGD, display=display.none)
+gdOn = input.bool(false, "Green-Day Guard (a green day cannot be traded back to red)", group=gGD, display=display.none)
 gdArm = input.float(150, "Arms Once The Day's Closed Profit Reaches $", minval=25, step=25, group=gGD, display=display.none)
 gdLockPct = input.float(50, "Locks This % Of The Day's Best Closed Profit", minval=0, maxval=95, step=5, group=gGD, display=display.none)
 gdSizeMult = input.float(0.5, "Size Multiplier Once Armed (never below 1 micro, then capped by the lock)", minval=0.1, maxval=1, step=0.05, group=gGD, display=display.none)
 gdOpenLock = input.bool(false, "Also Lock Open Profit (the stop follows the day's lock while a trade is open; test first)", group=gGD, display=display.none)
 gdDoneUsd = input.float(0, "Done For The Day Once Closed Profit Reaches $ (0 = off)", minval=0, step=25, group=gGD, display=display.none)
-gdT2On = input.bool(true, "Red-Day Protocol: After A Loss Leaves The Day Red, The Next Trade Must Be A-Grade", group=gGD, display=display.none)
+gdT2On = input.bool(false, "Red-Day Protocol: After A Loss Leaves The Day Red, The Next Trade Must Be A-Grade", group=gGD, display=display.none)
 gdT2Mult = input.float(1.0, "Red-Day Protocol: Risk Cap vs The Previous Trade's Risk (1.0 = no cut; 0.5-0.75 rarely recovers the day at 2R)", minval=0.25, maxval=1, step=0.05, group=gGD, display=display.none)
 gdCommSide = input.float(1.0, "Commission Per Contract Per Side $ (for the guard's cost math)", minval=0, step=0.1, group=gGD, display=display.none)
 lucMultOn = input.bool(false, "Lucid: Apply Session / Bounce / Sweep Risk Multipliers To The Micros (V11.0r ignores them)", group=gGD, display=display.none)
@@ -541,6 +544,8 @@ kPriorN = input.float(20, "Kelly: Prior Strength (trades)", minval=1, step=1, gr
 kPriorW = input.float(0.55, "Kelly: Prior Win Rate", minval=0.05, maxval=0.95, step=0.01, group=gGD, display=display.none)
 kPriorWinR = input.float(1.6, "Kelly: Prior Average Win (R; average loss prior = 1R)", minval=0.5, step=0.1, group=gGD, display=display.none)
 kMaxC = input.int(4, "Kelly: Max Micros", minval=1, maxval=20, group=gGD, display=display.none)
+swBoost = input.int(1, "Sweep Trades: Extra Micros (Dec 13 test: +1 = +$1,196, DD $446 -> $569; 0 = V11.0r)", minval=0, maxval=4, group=gGD, display=display.none)
+swBoostMax = input.int(4, "Sweep Trades: Max Micros After The Extra", minval=1, maxval=20, group=gGD, display=display.none)
 statFrom = input.time(timestamp("18 Oct 2026 18:00 -0400"), "Green-Day Statistics From (set to your backtest start)", group=gGD, display=display.none)
 
 // V12 effective switches: Parity Mode turns every V12 change off
@@ -2079,6 +2084,13 @@ if boostMixedE and mixedL and orderQtyL > 0
     orderQtyL += qtyStep
 if boostMixedE and mixedS and orderQtyS > 0
     orderQtyS += qtyStep
+
+// Sweep size boost: sweeps are the best engine (Oct 19-Dec 11: 6 trades, 83% win, 3.1R a trade). Added before the
+// DLL cap and the eval day-cap trim below, so those limits still apply to the bigger size.
+if v12 and swBoost > 0 and isSweepL and orderQtyL > 0
+    orderQtyL := math.max(orderQtyL, math.min(orderQtyL + swBoost * qtyStep, swBoostMax))
+if v12 and swBoost > 0 and isSweepS and orderQtyS > 0
+    orderQtyS := math.max(orderQtyS, math.min(orderQtyS + swBoost * qtyStep, swBoostMax))
 
 // Red-day protocol: after a loss leaves the day red, the next trade must be A-grade; optional risk cap vs that trade
 gdRedDay = gdDayClosed < 0 and lossStreak >= 1
