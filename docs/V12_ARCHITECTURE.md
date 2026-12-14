@@ -465,3 +465,18 @@ tests.
 6. Set "Green-Day Statistics From" (group 21) to the first live day, so the box reports live green days only.
 7. First live week at the eval settings, with no module A/B/C on, unless it passed section 6.3.
 8. Never share the CrossTrade key. The script keeps it in an input that only you see; it is never in this repository.
+
+## 8. After funding: backlog (agreed Dec 14 2026)
+
+Test these only once the account is funded and a week of live trades has matched the chart. One change per
+backtest, compared with `lucid_mc.py compare` against the same-dates baseline.
+
+1. **Asia budget.** With the anchor on, the Asia risk budget is about $95 a trade (25,317 x 0.75% x 0.5);
+   the backtest ran at about $125-165 because its equity had grown. Test Asia risk multiplier 0.5 -> 0.75 / 1.0,
+   or a fixed $ budget per session, and see whether the extra wide-stop Asia trades pay.
+2. **More London.** London earned the most per trade (10 trades, +$1,974, $197 each, Oct 19 - Dec 11).
+   Test London risk multiplier 0.75 -> 1.0 and the London trade cap 4 -> 5.
+3. **Sweep extra micro** in funded (already on: group 21, funded only). Recheck on a longer backtest.
+4. **Longer backtest** (June onward, Deep Backtesting) before trusting any of the above: Oct-Dec was a falling market.
+5. **Better entries for green days** (red days are mostly first-trade losses; day locks and stop-after-loss did not help).
+6. Optional: a direct Tradovate API bot instead of TradingView -> CrossTrade, only if the alert route keeps failing.
