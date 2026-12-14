@@ -2242,7 +2242,7 @@ if (takeLong and isSweepL) or (takeShort and isSweepS)
     swSt := 0
 
 // ===== V11.0r: status and skipped-signal notes (plain text, from the alert's own copy of the strategy) =====
-v11rState = "pos " + str.tostring(strategy.position_size) + " | trades today " + str.tostring(tradesToday) + " | today $" + str.tostring(strategy.equity - lucDayStart, "#") + " | since start $" + str.tostring(strategy.equity - lucInit, "#") + " | best day $" + str.tostring(lucBestDay, "#") + " | loss streak " + str.tostring(lossStreak) + " | paused " + (lucStop ? "YES" : "no") + " | passed " + (lucPassed ? "YES" : "no") + " | room $" + str.tostring(lucRoom, "#") + " | regime " + rgTxt + " | day lock $" + str.tostring(gdLockFloor, "#") + (v12Parity ? " | PARITY" : "")
+v11rState = "pos " + str.tostring(strategy.position_size) + " | trades today " + str.tostring(tradesToday) + " | today $" + str.tostring(strategy.equity - lucDayStart, "#") + " | since start $" + str.tostring(strategy.equity - lucInit, "#") + " | best day $" + str.tostring(lucBestDay, "#") + " | loss streak " + str.tostring(lossStreak) + " | paused " + (lucStop ? "YES" : "no") + " | passed " + (lucPassed ? "YES" : "no") + " | room $" + str.tostring(lucRoom, "#") + " | regime " + rgTxt + " | day lock $" + str.tostring(gdLockFloor, "#") + " | anchor " + (v12AnchorNow ? "ON" : "OFF") + (v12Parity ? " | PARITY" : "")
 if v11rStatus and barstate.isconfirmed and (barMin == 555 or barMin == flatMin + 10)
     alert("V12 STATUS | " + v11rState, alert.freq_once_per_bar_close)
 if v11rSkipNotes and barstate.isconfirmed and (longSig or shortSig) and not takeLong and not takeShort and (sessOK or swWinOK) and strategy.position_size == 0
@@ -2259,7 +2259,7 @@ if v11rSkipNotes and barstate.isconfirmed and (longSig or shortSig) and not take
     v11rWhy += tradesToday >= dailyCap ? " max-trades" : ""
     v11rWhy += not enoughData or not mtfValid ? " data" : ""
     v11rWhy += (skL ? lucCapBlockL : lucCapBlockS) ? " day-cap" : ""
-    v11rWhy += (skL ? orderQtyL : orderQtyS) <= 0 ? " size-0" : ""
+    v11rWhy += (skL ? orderQtyL : orderQtyS) <= 0 ? " size-0 (budget $" + str.tostring(skL ? riskCashL : riskCashS, "#") + " vs 1 micro $" + str.tostring(skL ? riskPerUnitL : riskPerUnitS, "#") + (v12AnchorNow ? ", anchored" : ", NOT anchored") + ")" : ""
     v11rWhy += (skL ? not costOKL : not costOKS) ? " cost" : ""
     v11rWhy += skL and westLongBlock ? " no-west-longs" : ""
     v11rWhy += gdDoneHit ? " day-done" : ""
