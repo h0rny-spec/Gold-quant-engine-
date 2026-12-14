@@ -25,10 +25,11 @@ Read this first in a new chat, then docs/LIVE_ALERT_CHECKLIST.md and docs/V12_AR
 ## Pending
 - DONE ~3:20 PM NY: Account Start = 2026-12-14 19:15 (UTC box = 2:15 PM New York), sync 317/598/598/3,
   alert recreated ("V12 eval", MGC1! 5m, message {{strategy.order.alert_message}}, the only alert).
-  User then DELETED the alert (at work); plan: recreate after 6 PM NY with Account Start = 2026-12-14 22:00 UTC
-  (5 PM NY, in the daily break: the tracker starts on the 6 PM bar, the same bar as the day roll, so days stay 3),
-  sync from the Lucid dashboard, regenerate key + webhook first, and only if the chart has no trade since 6 PM.
-  No 4:30 PM note today; first check is the 9:20 AM Dec 15 note. Verify the next note shows: since start $317, room $719, paused no, anchor ON.
+  User then DELETED the alert (at work). New plan: no alert overnight; create it Dec 15 ~7-8 AM NY (before the
+  08:30 sweep kill zone and 09:30 NY), Account Start = a past closed 5m bar after any overnight chart trade has
+  closed (chart flat), sync from the Lucid dashboard, regenerate key + webhook first. Account Start cannot delay
+  trading: there is no input for that; the only way to start later is to create the alert later.
+  First check: the 9:20 AM Dec 15 status note.
 - First real order still unproven end to end: the CrossTrade "command=FLATPLACE" entry must show
   account = the account name and Delivery to Tradovate completed; Tradovate must show stop + target.
 - Next day: user sends the TradingView trade list CSV (times are UTC: use --csv-tz UTC) and the Lucid dashboard.
