@@ -23,8 +23,9 @@ Read this first in a new chat, then docs/LIVE_ALERT_CHECKLIST.md and docs/V12_AR
    regenerate both when no trade is open, update group 14 and the alert webhook, recreate the alert.
 
 ## Pending
-- User is setting Account Start = 2026-12-14 19:15 (UTC box = 2:15 PM New York), sync 317/598/598/3,
-  then recreating the alert. Verify the next note shows: since start $317, room $719, paused no, anchor ON.
+- DONE ~3:20 PM NY: Account Start = 2026-12-14 19:15 (UTC box = 2:15 PM New York), sync 317/598/598/3,
+  alert recreated ("V12 eval", MGC1! 5m, message {{strategy.order.alert_message}}, the only alert).
+  Open question: was the chart's 2:05 PM short still open at 2:15 PM? If yes, re-sync after the 4:15 PM flatten. Verify the next note shows: since start $317, room $719, paused no, anchor ON.
 - First real order still unproven end to end: the CrossTrade "command=FLATPLACE" entry must show
   account = the account name and Delivery to Tradovate completed; Tradovate must show stop + target.
 - Next day: user sends the TradingView trade list CSV (times are UTC: use --csv-tz UTC) and the Lucid dashboard.
