@@ -13,6 +13,9 @@ strategy("Gold 24h Sessions MTF Zones + FVG Reader V12.0 Lucid", overlay=true, i
 //   Dec 13 run of that build: 60 trades, +$9,011, open DD $569 (closed $410). Eval account then had $719 left above
 //   the floor, so the eval build (Dec 13 late) adds: sweep extra micro FUNDED ONLY, eval risk per trade capped at 25%
 //   of the room above the floor, and no trade whose full stop would leave under $150 above the floor (group 13).
+//   Dec 14 live: the 2:50 AM ET short traded on the chart but the ALERT copy skipped it (size-0): its own equity
+//   history differs from the chart's, so the % risk gate disagreed. Anchor (group 16) is now ON by default: after
+//   Account Start the gate uses the synced account numbers, the same on the chart and in the alert.
 //   Eval sim from the real account ($317 profit, $719 room): pass 83% either way; with 20% of winners turned into
 //   losers and 25% worse fills, pass 57% (old) -> 67% (new), because the size shrinks instead of freezing at the buffer.
 //   The DLL cap, the eval day cap and every Lucid limit still apply after the extra micro.
@@ -435,7 +438,7 @@ noWestLongs = input.bool(false, "No Longs 3:00 AM - 5:00 PM New York (gold tends
 // ===== 16-21. V12.0 INPUTS =====
 gV12 = "16 - V12.0: Parity, Core Fixes, Exits"
 v12Parity = input.bool(false, "V11.0r Parity Mode (turns EVERY V12 change off: use it for A/B tests)", group=gV12, display=display.none)
-v12Anchor = input.bool(false, "Anchor % Risk Gate, Daily Loss % And Drawdown Guard To The Account After Account Start", group=gV12, display=display.none)
+v12Anchor = input.bool(true, "Anchor % Risk Gate And Drawdown Guard To The Account After Account Start (ON for live: keeps the alert copy in step with the chart)", group=gV12, display=display.none)
 ladOn = input.bool(false, "Profit-Lock Ladder (OFF: cost $1,831 on 9 trades, Oct 19-Dec 11 vs Parity)", group=gV12, display=display.none)
 lad1R = input.float(1.25, "Ladder Step 1: When The Trade Reaches (R)", minval=0.25, step=0.05, group=gV12, display=display.none)
 lad1Lock = input.float(0.20, "Ladder Step 1: Lock (R)", minval=0, step=0.05, group=gV12, display=display.none)
