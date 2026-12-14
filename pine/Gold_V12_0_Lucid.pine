@@ -1714,7 +1714,9 @@ var int lucTDays = 0
 var bool lucSprintOff = false
 var bool lucPassed = false
 // Account Start: everything the tracker measures restarts here, so it follows the real account from its first session
-lucStartNow = not lucStarted and time >= lucStartT
+// Dec 14 fix: an Account Start still in the future used to leave the live copy on the backtest's own tracker
+// (it showed room $218 and paused every trade). Now the tracker also starts at the first live bar.
+lucStartNow = not lucStarted and (time >= lucStartT or barstate.isrealtime)
 if lucStartNow
     lucStarted := true
     lucInit := strategy.equity

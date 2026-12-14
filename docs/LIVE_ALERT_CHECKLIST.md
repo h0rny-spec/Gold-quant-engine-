@@ -7,7 +7,9 @@ silently stop orders. Do the whole list every time the script, the settings or t
 
 Group 13 (Lucid)
 - [ ] Lucid Mode ON, Current Phase = Evaluation (Funded after passing)
-- [ ] Account Start = a time AFTER the last trade the real account did not take, and before the next session.
+- [ ] Account Start = a time IN THE PAST (the last closed 5-minute bar is best), AFTER the last trade the real
+      account did not take, at a moment the real account is flat. Never in the future: on the Dec 14 phone build a
+      future start left the alert on the backtest tracker (room $218, "floor-pause", every trade skipped).
       The box shows UTC: 23:00 = 6 PM New York, 21:30 = 4:30 PM New York, 12:00 = 7 AM New York.
       The picker is 12-hour: check AM/PM.
 - [ ] Sync numbers from the Lucid dashboard: real profit, highest end-of-day profit, best day, trading days done
