@@ -2679,9 +2679,6 @@ if barstate.islast
     if orderQtyL <= 0 and orderQtyS <= 0 and not gdArmed and not lucStop and not lucPassed
         warnText += (str.length(warnText) > 0 ? "\n" : "") + "Order quantity is 0: lower the Quantity Step, or raise Max Notional Exposure."
 
-    if useBreakEven and beR >= rewardRisk and not ladOnE
-        warnText += (str.length(warnText) > 0 ? "\n" : "") + "Break-even (" + str.tostring(beR) + "R) is not below the " + str.tostring(rewardRisk) + "R target: it never fires. Use the V12 ladder (group 16)."
-
     if (mrOnE or orbOnE) and not rgOn
         warnText += (str.length(warnText) > 0 ? "\n" : "") + "V12 modules are on but the regime engine is off (group 17): they then ignore the regime."
 
