@@ -1,0 +1,39 @@
+# Handoff: V12 Lucid eval, live (state as of Dec 14 2026, ~2:30 PM New York)
+
+Read this first in a new chat, then docs/LIVE_ALERT_CHECKLIST.md and docs/V12_ARCHITECTURE.md (section 8 = after-funding list).
+
+## Account (Lucid Flex 25K eval, Tradovate via CrossTrade, MGC 5m)
+- Real profit $317, highest end-of-day profit $598 (Dec 7), best day $598, trading days done 3.
+- Floor (MLL) $24,598, room $719. Target $1,250 (+$933 to go). Consistency: best day <= 50% of total.
+- No live trades placed since Dec 9. Dec 14: every chart trade was missed (see below).
+
+## Script: pine/Gold_V12_0_Lucid.pine (user pastes it into TradingView from an iPhone)
+- Defaults trade like V11.0r, plus eval safety: risk per trade <= 25% of room, a full stop must leave >= $150
+  above the floor, sweep extra micro funded-only, Anchor ON (risk gate uses synced account, so the alert copy
+  matches the chart).
+- Repo has one fix the user has NOT pasted yet (commit 6e55d04): the tracker also starts at the first live
+  bar if Account Start is in the future. Paste it at the next planned update (then recreate the alert).
+
+## What went wrong on Dec 14 (all fixed or with a known workaround)
+1. Anchor was OFF: the alert copy sized from its own backtest equity and skipped the 2:50 AM short (size-0).
+2. "Tradovate Account Name" input held the webhook URL: CrossTrade rejected the 12:30 PM order (parse failed).
+3. Account Start set in the future (4:30 PM): the live copy used the backtest tracker (room $218,
+   floor-pause) and skipped the 1:05 PM and 2:05 PM shorts. Workaround: Account Start always in the past.
+4. The user's screenshots showed part of the CrossTrade secret key and the full webhook URL:
+   regenerate both when no trade is open, update group 14 and the alert webhook, recreate the alert.
+
+## Pending
+- User is setting Account Start = 2026-12-14 19:15 (UTC box = 2:15 PM New York), sync 317/598/598/3,
+  then recreating the alert. Verify the next note shows: since start $317, room $719, paused no, anchor ON.
+- First real order still unproven end to end: the CrossTrade "command=FLATPLACE" entry must show
+  account = the account name and Delivery to Tradovate completed; Tradovate must show stop + target.
+- Next day: user sends the TradingView trade list CSV (times are UTC: use --csv-tz UTC) and the Lucid dashboard.
+
+## Rules for whoever helps next
+- Before giving any live-setup instruction, check what the script actually does on realtime bars
+  (Account Start, Anchor, the tracker, what the alert's copy replays). Several Dec 14 misses came from
+  instructions that were not checked against the code.
+- Any trade the chart/alert simulated but the real account did not take poisons the tracker: re-sync with
+  Account Start in the past, after that trade, at a flat moment; then recreate the alert.
+- TradingView input time boxes show UTC; the phone and the alert log show New York time.
+- Never ask for or repeat the key, account name or webhook URL.
