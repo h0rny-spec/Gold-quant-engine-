@@ -7,11 +7,13 @@ silently stop orders. Do the whole list every time the script, the settings or t
 
 Group 13 (Lucid)
 - [ ] Lucid Mode ON, Current Phase = Evaluation (Funded after passing)
-- [ ] Account Start = a time IN THE PAST (the last closed 5-minute bar is best), AFTER the last trade the real
-      account did not take, at a moment the real account is flat. Never in the future: on the Dec 14 phone build a
-      future start left the alert on the backtest tracker (room $218, "floor-pause", every trade skipped).
-      The box shows UTC: 23:00 = 6 PM New York, 21:30 = 4:30 PM New York, 12:00 = 7 AM New York.
-      The picker is 12-hour: check AM/PM.
+- [ ] "Account Start In NEW YORK Time" text box (script from Dec 15 on): type `YYYY-MM-DD HH:MM`, 24h, New York,
+      e.g. `2026-12-14 17:00`. No UTC, no AM/PM. Pick a time IN THE PAST when the REAL account was flat, with no chart
+      trade after it that the real account missed (the trade list shows none). Easiest: just before you tap Create,
+      the last full 5 minutes (creating at 6:42 PM -> `2026-12-14 18:35`), or 17:00 if it is 6-7 PM and nothing traded.
+      A chart trade still open at that time is closed by the script with no alert, and the loss streak, cooldown and
+      trade count reset, so the chart does NOT need to be flat. Never a future time: a future start makes the tracker
+      start at the first live bar, which resets again if TradingView ever restarts the alert.
 - [ ] Sync numbers from the Lucid dashboard: real profit, highest end-of-day profit, best day, trading days done
 - [ ] Max risk % of room = 25, keep above floor = 150, daily profit cap = 620
 
@@ -44,6 +46,10 @@ Any change to inputs or the script after this point needs the alert deleted and 
 
 ## C. Prove it works
 
+- [ ] Within 5 minutes of creating the alert, CrossTrade alert history shows "V12 STATUS (alert started)" with
+      the tracker start in NY time, since start = real profit, room = Lucid balance minus minimum balance,
+      paused no, anchor ON and "setup OK". Any "SETUP ERROR" in that note blocks all entries: fix the named input,
+      delete and recreate the alert. (Older scripts without this note: wait for the 9:20 AM note.)
 - [ ] Next status note (9:20 AM or 4:30 PM New York, in CrossTrade alert history) reads:
       since start = real profit, room = Lucid balance minus minimum balance, paused no, anchor ON
 - [ ] Status / SKIP / BUY-SELL text notes show "NT8 / Parse failed": normal, they are not orders

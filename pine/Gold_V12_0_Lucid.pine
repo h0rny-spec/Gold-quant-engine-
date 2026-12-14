@@ -380,6 +380,7 @@ lucPayMax = input.float(1000, "Funded Only: Max Per Payout $", minval=500, step=
 lucTarget = input.float(1250, "Eval Profit Target ($)", minval=100, step=50, group=gLU, display=display.none)
 lucCons = input.float(50, "Eval Consistency (best day max % of profit)", minval=10, maxval=100, step=5, group=gLU, display=display.none)
 lucStartT = input.time(timestamp("06 Dec 2026 18:00 -0500"), "Account Start (tracker resets here: your account's first session)", group=gLU, display=display.none)
+lucStartNYs = input.string("", "Account Start In NEW YORK Time, 24h, YYYY-MM-DD HH:MM (e.g. 2026-12-14 17:00). When filled it replaces the box above", group=gLU, display=display.none)
 lucSyncProfit = input.float(0, "Sync: Real Profit At Account Start $ (from your Lucid dashboard; 0 = new account)", step=1, group=gLU, display=display.none)
 lucSyncPeak = input.float(0, "Sync: Highest End-Of-Day Profit So Far $ (sets the trailing floor)", step=1, group=gLU, display=display.none)
 lucSyncBest = input.float(0, "Sync: Best Day So Far $ (for the consistency rule)", step=1, group=gLU, display=display.none)
@@ -1716,9 +1717,33 @@ var bool lucPassed = false
 // Account Start: everything the tracker measures restarts here, so it follows the real account from its first session
 // Dec 14 fix: an Account Start still in the future used to leave the live copy on the backtest's own tracker
 // (it showed room $218 and paused every trade). Now the tracker also starts at the first live bar.
-lucStartNow = not lucStarted and (time >= lucStartT or barstate.isrealtime)
+// Dec 15 fix: Account Start can be typed in New York time (no UTC or AM/PM conversion).
+f_nyTime(string s) =>
+    int t = na
+    if str.length(s) == 16
+        float y = str.tonumber(str.substring(s, 0, 4))
+        float mo = str.tonumber(str.substring(s, 5, 7))
+        float d = str.tonumber(str.substring(s, 8, 10))
+        float h = str.tonumber(str.substring(s, 11, 13))
+        float mi = str.tonumber(str.substring(s, 14, 16))
+        if not na(y) and not na(mo) and not na(d) and not na(h) and not na(mi)
+            t := timestamp("America/New_York", int(y), int(mo), int(d), int(h), int(mi), 0)
+    t
+lucStartNYT = f_nyTime(lucStartNYs)
+lucStartBad = str.length(lucStartNYs) > 0 and na(lucStartNYT)
+lucStartE = na(lucStartNYT) ? lucStartT : lucStartNYT
+// Dec 15 fix: a simulated trade still open at Account Start (one the real account never took) is closed with NO alert,
+// and the tracker starts on the next bar, flat. Before this, that trade kept running in the alert's copy and its
+// profit or loss poisoned the tracker. The loss streak, cooldown, trade count and daily-loss base reset too (below).
+lucStartDue = not lucStarted and (time >= lucStartE or barstate.isrealtime)
+if lucStartDue and strategy.position_size != 0
+    strategy.cancel_all()
+    strategy.close_all(comment="Account Start: sim trade closed (no alert)", immediately=true, disable_alert=true)
+lucStartNow = lucStartDue and strategy.position_size == 0
 if lucStartNow
     lucStarted := true
+    tradesToday := 0
+    dayStartEquity := strategy.equity
     lucInit := strategy.equity
     lucEodPeak := strategy.equity
     lucDayStart := strategy.equity
@@ -1964,6 +1989,12 @@ if strategy.closedtrades > observedClosed
     observedClosed := strategy.closedtrades
     lastNet := strategy.netprofit
 
+// Dec 15 fix: trades simulated before Account Start were never taken by the real account: forget their side effects
+if lucStartNow
+    lossStreak := 0
+    lastExitBar := na
+    lastExitLoss := false
+
 // ===== 17. EXIT MANAGEMENT =====
 var float entryQty = na
 var bool tp1Done = true
@@ -2178,7 +2209,15 @@ ftmoTotalStop = ftmoOn and strategy.equity <= ftmoInit * (1 - ftmoKill / 100)
 ftmoDayStop = ftmoOn and not na(dayStartEquity) and strategy.equity <= dayStartEquity - ftmoInit * ftmoDayKill / 100
 streakStop = maxLossStreak > 0 and lossStreak >= maxLossStreak
 westLongBlock = noWestLongs and barMin >= 180 and barMin < 1020
-canEnterCore = not streakStop and not holBlock and not lucStop and not lucPassed and not ftmoTotalStop and not ftmoDayStop and not sundayBlock and barstate.isconfirmed and strategy.position_size == 0 and enoughData and mtfValid and not flatZone and cooldownOK and tradesToday < dailyCap and not dailyLossHit and not newsNoEntry
+// Dec 15: live setup check. A wrong account name / key gets every order rejected by CrossTrade while the alert's copy
+// still books the trade, which poisons its tracker. So on live bars a setup error blocks entries on both copies.
+ctAcctBad = ctOn and (str.length(ctAcct) < 2 or ctAcct == "XXXX" or str.contains(ctAcct, "http") or str.contains(ctAcct, "=") or str.contains(ctAcct, ";"))
+ctKeyBad = ctOn and (str.length(ctKey) < 4 or ctKey == "XXXX" or str.contains(ctKey, "http") or str.contains(ctKey, "key=") or str.contains(ctKey, ";"))
+anchorBad = lucidOn and not v12AnchorE and not v12Parity
+setupBad = ctAcctBad or ctKeyBad or anchorBad or lucStartBad
+setupBlock = setupBad and barstate.isrealtime
+setupTxt = (ctAcctBad ? " | SETUP ERROR: account name (must be the name from CrossTrade Brokers, not a URL)" : "") + (ctKeyBad ? " | SETUP ERROR: secret key (key only, no key= or URL)" : "") + (anchorBad ? " | SETUP ERROR: anchor OFF (group 16)" : "") + (lucStartBad ? " | SETUP ERROR: Account Start NY text must be YYYY-MM-DD HH:MM" : "") + (lucidOn and time < lucStartE ? " | WARNING: Account Start is in the future" : "")
+canEnterCore = not setupBlock and not streakStop and not holBlock and not lucStop and not lucPassed and not ftmoTotalStop and not ftmoDayStop and not sundayBlock and barstate.isconfirmed and strategy.position_size == 0 and enoughData and mtfValid and not flatZone and cooldownOK and tradesToday < dailyCap and not dailyLossHit and not newsNoEntry
 canEnterBase = canEnterCore and sessOK
 swKzA = not na(time(timeframe.period, swKz1, tz))
 swKzB = not na(time(timeframe.period, swKz2, tz))
@@ -2246,10 +2285,16 @@ if (takeLong and isSweepL) or (takeShort and isSweepS)
 // ===== V11.0r: status and skipped-signal notes (plain text, from the alert's own copy of the strategy) =====
 v11rState = "pos " + str.tostring(strategy.position_size) + " | trades today " + str.tostring(tradesToday) + " | today $" + str.tostring(strategy.equity - lucDayStart, "#") + " | since start $" + str.tostring(strategy.equity - lucInit, "#") + " | best day $" + str.tostring(lucBestDay, "#") + " | loss streak " + str.tostring(lossStreak) + " | paused " + (lucStop ? "YES" : "no") + " | passed " + (lucPassed ? "YES" : "no") + " | room $" + str.tostring(lucRoom, "#") + " | regime " + rgTxt + " | day lock $" + str.tostring(gdLockFloor, "#") + " | anchor " + (v12AnchorNow ? "ON" : "OFF") + (v12Parity ? " | PARITY" : "")
 if v11rStatus and barstate.isconfirmed and (barMin == 555 or barMin == flatMin + 10)
-    alert("V12 STATUS | " + v11rState, alert.freq_once_per_bar_close)
+    alert("V12 STATUS | " + v11rState + setupTxt, alert.freq_once_per_bar_close)
+// Dec 15: one status note on the first bar after the alert is created, so the setup is checked within 5 minutes
+var bool v12SetupSent = false
+if v11rStatus and barstate.isrealtime and barstate.isconfirmed and not v12SetupSent
+    v12SetupSent := true
+    alert("V12 STATUS (alert started) | tracker start " + str.format_time(lucStartE, "yyyy-MM-dd HH:mm", "America/New_York") + " NY | " + v11rState + (setupTxt == "" ? " | setup OK" : setupTxt), alert.freq_once_per_bar_close)
 if v11rSkipNotes and barstate.isconfirmed and (longSig or shortSig) and not takeLong and not takeShort and (sessOK or swWinOK) and strategy.position_size == 0
     bool skL = longSig
     string v11rWhy = ""
+    v11rWhy += setupBlock ? " SETUP-ERROR" : ""
     v11rWhy += streakStop ? " loss-streak" : ""
     v11rWhy += lucStop ? " floor-pause" : ""
     v11rWhy += lucPassed ? " passed" : ""
@@ -2466,7 +2511,7 @@ if barstate.islast and lucidOn
     table.cell(lucTbl, 0, 4, lucPhase == "Evaluation" ? "Best day (" + str.tostring(lucCons, "#") + "% rule)" : "Days with $100+", bgcolor=bgL, text_color=color.white)
     table.cell(lucTbl, 1, 4, lucPhase == "Evaluation" ? "$" + str.tostring(lBest, "#,###") + (lConsOk ? "  OK" : "  need $" + str.tostring(lNeed, "#,###") + " total") : str.tostring(lucPayDays) + " of 5 for next payout", bgcolor=bgL, text_color=color.white)
     table.cell(lucTbl, 0, 5, "Safety stop", bgcolor=bgL, text_color=color.white)
-    table.cell(lucTbl, 1, 5, lucPassed ? "EVAL PASSED - NO MORE TRADES" : lucStop ? "TOO CLOSE TO FLOOR - NO TRADES" : not lucStarted ? "Tracker starts " + str.format_time(lucStartT, "MMM d HH:mm", tz) : "OK", bgcolor=lucStop ? color.rgb(150,30,30) : bgL, text_color=color.white)
+    table.cell(lucTbl, 1, 5, setupBad ? "SETUP ERROR - see the status note" : lucPassed ? "EVAL PASSED - NO MORE TRADES" : lucStop ? "TOO CLOSE TO FLOOR - NO TRADES" : not lucStarted ? "Tracker starts " + str.format_time(lucStartE, "MMM d HH:mm", "America/New_York") + " NY" : "OK", bgcolor=lucStop or setupBad ? color.rgb(150,30,30) : bgL, text_color=color.white)
     // V12: green-day statistics since the "Green-Day Statistics From" date (finished trading days only)
     float stPct = stDays > 0 ? stGreen * 100.0 / stDays : 0.0
     float wkPct = stWeeks > 0 ? stWeeks4 * 100.0 / stWeeks : 0.0

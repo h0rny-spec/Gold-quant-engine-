@@ -22,6 +22,18 @@ Read this first in a new chat, then docs/LIVE_ALERT_CHECKLIST.md and docs/V12_AR
 4. The user's screenshots showed part of the CrossTrade secret key and the full webhook URL:
    regenerate both when no trade is open, update group 14 and the alert webhook, recreate the alert.
 
+## Dec 15 script fix (NOT pasted yet; paste it before recreating the alert)
+Root cause of the repeat failures: the alert's copy keeps everything it simulated before Account Start (an open
+trade, loss streak, cooldown, trade count, daily-loss base), and three inputs had to be typed perfectly (UTC start
+time, account name, anchor). The fix:
+- "Account Start In NEW YORK Time" text box (YYYY-MM-DD HH:MM, 24h); the UTC box is only a fallback.
+- At Account Start an open simulated trade is closed with NO alert, and the loss streak, cooldown, trade count and
+  daily-loss base reset: the chart no longer needs to be flat at the start time.
+- Setup check: account name that looks like a URL / key= / XXXX, key that looks wrong, anchor OFF, or a bad start
+  text -> "SETUP ERROR" in the status box and notes, and no entries on live bars (both copies stay flat).
+- "V12 STATUS (alert started)" note on the first bar after the alert is created: proof within 5 minutes.
+Not compiled in TradingView yet (no access): if it shows a compile error, send the error line.
+
 ## Pending
 - DONE ~3:20 PM NY: Account Start = 2026-12-14 19:15 (UTC box = 2:15 PM New York), sync 317/598/598/3,
   alert recreated ("V12 eval", MGC1! 5m, message {{strategy.order.alert_message}}, the only alert).
