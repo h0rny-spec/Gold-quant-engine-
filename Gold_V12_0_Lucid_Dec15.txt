@@ -1719,14 +1719,24 @@ var bool lucPassed = false
 // (it showed room $218 and paused every trade). Now the tracker also starts at the first live bar.
 // Dec 15 fix: Account Start can be typed in New York time (no UTC or AM/PM conversion).
 f_nyTime(string s) =>
+    // Dec 15: reads only the digits, so any separator works (2026-12-14 17:00, 2026/12/14 17.00, spaces, dashes
+    // changed by the keyboard). 12 digits = YYYYMMDDHHMM; 11 digits = a one-digit hour (2026-12-14 5:00 = 05:00).
+    string dg = ""
+    if str.length(s) > 0
+        for k = 0 to str.length(s) - 1
+            string c = str.substring(s, k, k + 1)
+            if str.contains("0123456789", c)
+                dg += c
     int t = na
-    if str.length(s) == 16
-        float y = str.tonumber(str.substring(s, 0, 4))
-        float mo = str.tonumber(str.substring(s, 5, 7))
-        float d = str.tonumber(str.substring(s, 8, 10))
-        float h = str.tonumber(str.substring(s, 11, 13))
-        float mi = str.tonumber(str.substring(s, 14, 16))
-        if not na(y) and not na(mo) and not na(d) and not na(h) and not na(mi)
+    int n = str.length(dg)
+    if n == 12 or n == 11
+        int hl = n == 12 ? 2 : 1
+        float y = str.tonumber(str.substring(dg, 0, 4))
+        float mo = str.tonumber(str.substring(dg, 4, 6))
+        float d = str.tonumber(str.substring(dg, 6, 8))
+        float h = str.tonumber(str.substring(dg, 8, 8 + hl))
+        float mi = str.tonumber(str.substring(dg, 8 + hl, 10 + hl))
+        if y >= 2020 and mo >= 1 and mo <= 12 and d >= 1 and d <= 31 and h <= 23 and mi <= 59
             t := timestamp("America/New_York", int(y), int(mo), int(d), int(h), int(mi), 0)
     t
 lucStartNYT = f_nyTime(lucStartNYs)
