@@ -1,4 +1,16 @@
-# Handoff: V12 Lucid eval, live (state as of Dec 14 2026, ~2:30 PM New York)
+# Handoff: V12 Lucid eval, live
+
+## Latest (Dec 17 2026, ~4 PM New York)
+- Alert recreated Dec 14 11:40 PM with the Dec 15 script (commit 07087ac; the digits-only NY-start parser 4723c3e is
+  NOT pasted yet). Account Start = old UTC box 2026-12-14 22:00 (17:00 NY), NY text box empty. Note read:
+  since start $317, room $719, passed no, anchor ON, setup OK. Orders reach Tradovate with stop + target.
+- Live days since: Dec 15 -$219, Dec 16 -$79, Dec 17 -$74. Total profit about -$54, room about $348, floor $24,598.
+- User confirmed the real trades match the chart. The red streak = chart's cold patch plus missed chart winners
+  on Dec 10, 11, 14 (alert off/broken, about +$760). Decision: leave it running, no setting changes.
+- If the chart itself (not just the account) turns negative over 1-2 weeks, review the strategy.
+
+(Older state below.)
+
 
 Read this first in a new chat, then docs/LIVE_ALERT_CHECKLIST.md and docs/V12_ARCHITECTURE.md (section 8 = after-funding list).
 
