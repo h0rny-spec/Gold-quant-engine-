@@ -1,6 +1,16 @@
 # Handoff: V12 Lucid eval, live
 
-## Latest (Dec 17 2026, ~4 PM New York)
+## Dec 18 2026: switch to V11.1
+- On the same dates V11.0r beat V12 (+$7,887 / 65% / PF 3.86 vs +$6,942 / 59% / PF 3.05). Cause found: V12's anchor
+  measured the drawdown guard on the real account (-$717 from the $598 best EOD = 2.8% > 1.5%), so from Dec 16 the risk
+  budget halved and only tight-stop trades passed. V12 should not run live.
+- New pine/Gold_V11_1_Lucid.pine = V11.0r trading rules unchanged + live fixes only (NY start box, silent flatten and
+  reset at start, setup check, alert-started note, eval floor caps 25% / $150; both 0 = exact V11.0r sizing). No anchor.
+  Parses with pynescript; not compiled in TradingView yet.
+- Account Dec 18: profit about -$119, room about $283, $250 floor buffer -> one more loss over ~$33 stops all trading.
+  Sync for V11.1: -119 / 598 / 598 / 7 (use the dashboard's exact numbers), Account Start after the Dec 18 flatten.
+
+## Dec 17 2026, ~4 PM New York
 - Alert recreated Dec 14 11:40 PM with the Dec 15 script (commit 07087ac; the digits-only NY-start parser 4723c3e is
   NOT pasted yet). Account Start = old UTC box 2026-12-14 22:00 (17:00 NY), NY text box empty. Note read:
   since start $317, room $719, passed no, anchor ON, setup OK. Orders reach Tradovate with stop + target.
