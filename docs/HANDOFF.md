@@ -7,7 +7,10 @@
 - Live days since: Dec 15 -$219, Dec 16 -$79, Dec 17 -$74. Total profit about -$54, room about $348, floor $24,598.
 - User confirmed the real trades match the chart. The red streak = chart's cold patch plus missed chart winners
   on Dec 10, 11, 14 (alert off/broken, about +$760). Decision: leave it running, no setting changes.
-- If the chart itself (not just the account) turns negative over 1-2 weeks, review the strategy.
+- Evening rule agreed Dec 18: user checks the Lucid balance. Balance below about $24,850 (profit under -$150)
+  -> user deletes the alert after 4:15 PM and messages; then decide continue vs reset. Near the floor the script
+  stops itself ($150 keep), so the risk is a stall, not a fail. Not switching back to V11.0r (same trades,
+  loses the eval safety caps and live fixes).
 
 (Older state below.)
 
