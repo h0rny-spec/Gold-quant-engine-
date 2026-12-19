@@ -1,0 +1,81 @@
+# Handoff: V12 Lucid eval, live
+
+## Dec 18 2026: switch to V11.1
+- On the same dates V11.0r beat V12 (+$7,887 / 65% / PF 3.86 vs +$6,942 / 59% / PF 3.05). Cause found: V12's anchor
+  measured the drawdown guard on the real account (-$717 from the $598 best EOD = 2.8% > 1.5%), so from Dec 16 the risk
+  budget halved and only tight-stop trades passed. V12 should not run live.
+- New pine/Gold_V11_1_Lucid.pine = V11.0r trading rules unchanged + live fixes only (NY start box, silent flatten and
+  reset at start, setup check, alert-started note, eval floor caps 25% / $150; both 0 = exact V11.0r sizing). No anchor.
+  Parses with pynescript; not compiled in TradingView yet.
+- Account Dec 18: profit about -$119, room about $283, $250 floor buffer -> one more loss over ~$33 stops all trading.
+  Sync for V11.1: -119 / 598 / 598 / 7 (use the dashboard's exact numbers), Account Start after the Dec 18 flatten.
+
+## Dec 17 2026, ~4 PM New York
+- Alert recreated Dec 14 11:40 PM with the Dec 15 script (commit 07087ac; the digits-only NY-start parser 4723c3e is
+  NOT pasted yet). Account Start = old UTC box 2026-12-14 22:00 (17:00 NY), NY text box empty. Note read:
+  since start $317, room $719, passed no, anchor ON, setup OK. Orders reach Tradovate with stop + target.
+- Live days since: Dec 15 -$219, Dec 16 -$79, Dec 17 -$74. Total profit about -$54, room about $348, floor $24,598.
+- User confirmed the real trades match the chart. The red streak = chart's cold patch plus missed chart winners
+  on Dec 10, 11, 14 (alert off/broken, about +$760). Decision: leave it running, no setting changes.
+- Evening rule agreed Dec 18: user checks the Lucid balance. Balance below about $24,850 (profit under -$150)
+  -> user deletes the alert after 4:15 PM and messages; then decide continue vs reset. Near the floor the script
+  stops itself ($150 keep), so the risk is a stall, not a fail. Not switching back to V11.0r (same trades,
+  loses the eval safety caps and live fixes).
+
+(Older state below.)
+
+
+Read this first in a new chat, then docs/LIVE_ALERT_CHECKLIST.md and docs/V12_ARCHITECTURE.md (section 8 = after-funding list).
+
+## Account (Lucid Flex 25K eval, Tradovate via CrossTrade, MGC 5m)
+- Real profit $317, highest end-of-day profit $598 (Dec 7), best day $598, trading days done 3.
+- Floor (MLL) $24,598, room $719. Target $1,250 (+$933 to go). Consistency: best day <= 50% of total.
+- No live trades placed since Dec 9. Dec 14: every chart trade was missed (see below).
+
+## Script: pine/Gold_V12_0_Lucid.pine (user pastes it into TradingView from an iPhone)
+- Defaults trade like V11.0r, plus eval safety: risk per trade <= 25% of room, a full stop must leave >= $150
+  above the floor, sweep extra micro funded-only, Anchor ON (risk gate uses synced account, so the alert copy
+  matches the chart).
+- Repo has one fix the user has NOT pasted yet (commit 6e55d04): the tracker also starts at the first live
+  bar if Account Start is in the future. Paste it at the next planned update (then recreate the alert).
+
+## What went wrong on Dec 14 (all fixed or with a known workaround)
+1. Anchor was OFF: the alert copy sized from its own backtest equity and skipped the 2:50 AM short (size-0).
+2. "Tradovate Account Name" input held the webhook URL: CrossTrade rejected the 12:30 PM order (parse failed).
+3. Account Start set in the future (4:30 PM): the live copy used the backtest tracker (room $218,
+   floor-pause) and skipped the 1:05 PM and 2:05 PM shorts. Workaround: Account Start always in the past.
+4. The user's screenshots showed part of the CrossTrade secret key and the full webhook URL:
+   regenerate both when no trade is open, update group 14 and the alert webhook, recreate the alert.
+
+## Dec 15 script fix (NOT pasted yet; paste it before recreating the alert)
+Root cause of the repeat failures: the alert's copy keeps everything it simulated before Account Start (an open
+trade, loss streak, cooldown, trade count, daily-loss base), and three inputs had to be typed perfectly (UTC start
+time, account name, anchor). The fix:
+- "Account Start In NEW YORK Time" text box (YYYY-MM-DD HH:MM, 24h); the UTC box is only a fallback.
+- At Account Start an open simulated trade is closed with NO alert, and the loss streak, cooldown, trade count and
+  daily-loss base reset: the chart no longer needs to be flat at the start time.
+- Setup check: account name that looks like a URL / key= / XXXX, key that looks wrong, anchor OFF, or a bad start
+  text -> "SETUP ERROR" in the status box and notes, and no entries on live bars (both copies stay flat).
+- "V12 STATUS (alert started)" note on the first bar after the alert is created: proof within 5 minutes.
+Not compiled in TradingView yet (no access): if it shows a compile error, send the error line.
+
+## Pending
+- DONE ~3:20 PM NY: Account Start = 2026-12-14 19:15 (UTC box = 2:15 PM New York), sync 317/598/598/3,
+  alert recreated ("V12 eval", MGC1! 5m, message {{strategy.order.alert_message}}, the only alert).
+  User then DELETED the alert (at work). New plan: no alert overnight; create it Dec 15 ~7-8 AM NY (before the
+  08:30 sweep kill zone and 09:30 NY), Account Start = a past closed 5m bar after any overnight chart trade has
+  closed (chart flat), sync from the Lucid dashboard, regenerate key + webhook first. Account Start cannot delay
+  trading: there is no input for that; the only way to start later is to create the alert later.
+  First check: the 9:20 AM Dec 15 status note.
+- First real order still unproven end to end: the CrossTrade "command=FLATPLACE" entry must show
+  account = the account name and Delivery to Tradovate completed; Tradovate must show stop + target.
+- Next day: user sends the TradingView trade list CSV (times are UTC: use --csv-tz UTC) and the Lucid dashboard.
+
+## Rules for whoever helps next
+- Before giving any live-setup instruction, check what the script actually does on realtime bars
+  (Account Start, Anchor, the tracker, what the alert's copy replays). Several Dec 14 misses came from
+  instructions that were not checked against the code.
+- Any trade the chart/alert simulated but the real account did not take poisons the tracker: re-sync with
+  Account Start in the past, after that trade, at a flat moment; then recreate the alert.
+- TradingView input time boxes show UTC; the phone and the alert log show New York time.
+- Never ask for or repeat the key, account name or webhook URL.

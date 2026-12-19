@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# trade-list exports and results stay local (they can contain account data)
+*.json
+*.csv
+*.xlsx
