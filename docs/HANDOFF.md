@@ -90,3 +90,16 @@ Not compiled in TradingView yet (no access): if it shows a compile error, send t
   Account Start in the past, after that trade, at a flat moment; then recreate the alert.
 - TradingView input time boxes show UTC; the phone and the alert log show New York time.
 - Never ask for or repeat the key, account name or webhook URL.
+
+## Dec 21 2026, about 3:30 AM NY: alert skipped a trade with "size-0", fixed in V11.0r Live
+
+The 3:00 AM SELL was on the chart, but the alert logged "V11 SKIP SELL | size-0". The alert runs its own
+copy of the script, and that copy's equity and drawdown differ from the chart's. V11.0r sized from
+`strategy.equity` and halved risk after a 1.5% drawdown from its own peak. In the alert copy that halved
+Asia budget (about $47) was smaller than the 1-micro stop, so the size was 0 and no order was made.
+CrossTrade and Tradovate were not involved. Dec 14 2:50 AM was the same thing.
+
+`pine/Gold_V11_0r_Live.pine` (also `Gold_V11_0r_Live.txt`) is V11.0r with one change. From Account Start on,
+sizing, max exposure and the daily-loss stop use the real account (initial capital + sync profit + trades
+since start), and the drawdown halving is off. Chart and alert then compute the same size. Before Account
+Start, everything is identical to V11.0r.
