@@ -1,6 +1,17 @@
 # Handoff: V12 Lucid eval, live
 
-## Dec 18 2026: switch to V11.1
+## Dec 21 2026, ~12:40 AM NY: LIVE ON PLAIN V11.0r (user's choice)
+- Original pine/Gold_V11_0r_Lucid.pine (copy: Gold_V11_0r_Lucid.txt). Account Start (UTC box) 2026-12-21 05:30
+  (12:30 AM NY). Sync -119 / 598 / 598 / 7. One alert ("Order fills and alert() function calls",
+  {{strategy.order.alert_message}}). V12 alert deleted.
+- CORRECTION: the V11.0r vs V12 gap (+7,887/52 trades vs +6,942/61) came from Account Start settings, not the
+  anchor. V11.0r's chart had the default Dec 6 start with sync 0, so it simulated a fresh eval: sprint size, then
+  "passed" and stopped before the Dec 15-18 losses. With the start on Dec 21, V11.0r shows +6,829 / 61 trades,
+  about the same as V12. Any Account Start + sync change reshapes the backtest from that date on.
+- Room about $283 with the $250 buffer: one loss over ~$33 -> V11.0r floor-pause for good -> reset the eval.
+- First checks: 9:20 AM status note (since start ~-119, room ~283, paused no); first FLATPLACE delivered.
+
+## Dec 18 2026: switch to V11.1 (superseded)
 - On the same dates V11.0r beat V12 (+$7,887 / 65% / PF 3.86 vs +$6,942 / 59% / PF 3.05). Cause found: V12's anchor
   measured the drawdown guard on the real account (-$717 from the $598 best EOD = 2.8% > 1.5%), so from Dec 16 the risk
   budget halved and only tight-stop trades passed. V12 should not run live.
