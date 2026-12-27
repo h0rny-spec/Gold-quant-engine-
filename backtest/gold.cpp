@@ -58,7 +58,7 @@ static inline bool na(double x) { return std::isnan(x); }
                                                                                                   X(oteMaxStop,      \
                                                                                                     1e9) X(oteLook,  \
                                                                                                            288)      \
-                                                                                                      X(oteTrail, 0)
+                                                                                                      X(oteTrail, 0) X(gate, 0) X(xStop, 0) X(xTarget, 0) X(maxBars, 0) X(costRef, 0) X(dump, 0)
 struct P {
 #define X(n, d) double n = d;
   PARAMS(X)
@@ -314,10 +314,19 @@ struct Pos {
   double st = NA, lim = NA;
 };
 
-static void run(const Bars &b, const Ind &I, const P &p, vector<Trade> &out, vector<double> &eq) {
+// Optional arrays from Python, one value per bar: may a buy / sell open here, and stop / target distances (NaN = the script's own)
+static const unsigned char *gateL = nullptr, *gateS = nullptr;
+static vector<int> sigBits;     // dump=1: every raw signal, before any session, day-limit or position rule
+static vector<double> sigStop;  // 1/2/4 = pullback/VWAP/zone buy, 8/16/32 = the same for sells, 64/128 = sweep buy/sell
+static const double *xsL = nullptr, *xsS = nullptr, *xtL = nullptr, *xtS = nullptr;
+
+static void run(const Bars &b, const Ind &I, const P &p0, vector<Trade> &out, vector<double> &eq) {
+  P p = p0;
+  const double slip0 = p.slip, comm0 = p.comm;
   int n = b.n;
   double cap = 25000, net = 0;
   Pos q;
+  if (p.dump) sigBits.assign(n, 0), sigStop.assign(n, NA);
   eq.assign(n, cap);
   eq[0] = 0;
   eq[1] = n;
@@ -426,6 +435,10 @@ static void run(const Bars &b, const Ind &I, const P &p, vector<Trade> &out, vec
     double o = b.o[i], h = b.h[i], l = b.l[i], c = b.c[i], atr = I.atr[i];
     int bm = b.bm[i];
     closedNew = false;
+    if (p.costRef > 0) { // the same share of the price as at costRef dollars an ounce
+      p.slip = slip0 * c / p.costRef;
+      p.comm = comm0 * c / p.costRef;
+    }
     // ---- broker: resting stop / target of the open position, and the OTE limit order
     if (q.dir && !na(q.st)) {
       if (p.tvPath)
@@ -799,7 +812,16 @@ static void run(const Bars &b, const Ind &I, const P &p, vector<Trade> &out, vec
     double tDL = sDL * (isL ? p.swRR : p.rr), tDS = sDS * (isS ? p.swRR : p.rr);
     if (isL && p.swTpDraw && !na(dU) && dU - c - atr * 0.1 > tDL) tDL = dU - c - atr * 0.1;
     if (isS && p.swTpDraw && !na(dD) && c - dD - atr * 0.1 > tDS) tDS = c - dD - atr * 0.1;
-    bool cOL = tDL >= 3.2, cOS = tDS >= 3.2;
+    if (p.xStop && xsL) {
+      if (!na(xsL[i])) tDL *= max(xsL[i], ms) / sDL, sDL = max(xsL[i], ms);
+      if (!na(xsS[i])) tDS *= max(xsS[i], ms) / sDS, sDS = max(xsS[i], ms);
+    }
+    if (p.xTarget && xtL) {
+      if (!na(xtL[i])) tDL = xtL[i];
+      if (!na(xtS[i])) tDS = xtS[i];
+    }
+    double minT = p.costRef > 0 ? 3.2 * c / p.costRef : 3.2;
+    bool cOL = tDL >= minT, cOS = tDS >= minT;
     if (p.lucid && na(liveBase) && i >= p.lucStartBar) liveBase = equity - p.syncProfit;
     bool live = !na(liveBase);
     double szEq = p.research ? cap : live ? cap + (equity - liveBase) : equity;
@@ -815,6 +837,12 @@ static void run(const Bars &b, const Ind &I, const P &p, vector<Trade> &out, vec
     bool dlh =
         !p.research && !na(dayStartEq) &&
         (live ? equity - dayStartEq <= -cap * p.maxDayLoss / 100 : equity <= dayStartEq * (1 - p.maxDayLoss / 100));
+    if (p.dump) {
+      sigBits[i] = pL + 2 * vL + 4 * zL + 8 * pS + 16 * vS + 32 * zS + 64 * swL + 128 * swS;
+      sigStop[i] = swL || swS ? max(swDist, ms) : max(as, ms);
+      if (swL || swS) st = 0;
+      continue;
+    }
     // ---- 15 trade state
     if (q.dir && sdir == 0) {
       sdir = q.dir;
@@ -844,7 +872,7 @@ static void run(const Bars &b, const Ind &I, const P &p, vector<Trade> &out, vec
     }
     // ---- 17 exits
     bool closeNow = false;
-    if (q.dir && (flatZone || holFlat || nFlat))
+    if (q.dir && (flatZone || holFlat || nFlat || (p.maxBars > 0 && i - q.bar >= p.maxBars)))
       closeNow = true;
     else if (q.dir && !na(aStop)) {
       int d = q.dir;
@@ -940,8 +968,9 @@ static void run(const Bars &b, const Ind &I, const P &p, vector<Trade> &out, vec
          tkS = p.allowShort && !blkS && cOS && qS > 0 && sigS && !sigL &&
                (isS ? (core && kz) : (core && sessOK && okS));
     if (p.oteExcl) tkL = tkS = false;
+    if (p.gate && gateL) tkL = tkL && gateL[i], tkS = tkS && gateS[i];
     if (closeNow) {
-      closePos(i, c - q.dir * p.slip, flatZone ? 3 : 4);
+      closePos(i, c - q.dir * p.slip, flatZone ? 3 : (holFlat || nFlat) ? 4 : 5);
       closedNew = false;
       lastExitBar = i;
       lastLoss = closedPnl < 0;
@@ -1030,6 +1059,14 @@ extern "C" int setup(int n, const double *o, const double *h, const double *l, c
   P p;
   gI = indicators(gB, p);
   return n;
+}
+extern "C" void gates(const unsigned char *l, const unsigned char *s, const double *sl, const double *ss, const double *tl,
+                      const double *ts) {
+  gateL = l, gateS = s, xsL = sl, xsS = ss, xtL = tl, xtS = ts;
+}
+extern "C" void signals(int *bits, double *stop) {
+  copy(sigBits.begin(), sigBits.end(), bits);
+  copy(sigStop.begin(), sigStop.end(), stop);
 }
 extern "C" int simulate(const char *args, double *out, int maxT, double *eqOut) {
   P p;

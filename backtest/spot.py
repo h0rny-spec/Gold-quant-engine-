@@ -1,7 +1,8 @@
-"""Reads the public spot gold archive (1-minute XAUUSD, 2020 to Nov 2026) and repairs its clock.
+"""Reads the public spot gold archives (1-minute XAUUSD) and repairs their clock.
 
     git clone --depth 1 https://github.com/parshant65-lang/gold-xauusd-1m-2020-2025-historical-data <folder>
-    python backtest/spot.py <folder>
+    python backtest/spot.py <folder>                    2020 to Nov 2026 -> data/spot.npz
+    python backtest/spot.py old <folder> [<folder> ...]  the same author's 2004-2019 archives -> data/old.npz
 
 The archive says its times are UTC. Most daily files before mid-2025 are really on an Eastern European broker clock
 (2-3 hours ahead), and 2025 mixes both. The daily market break (17:00-18:00 New York) shows which clock a file uses.
@@ -33,8 +34,8 @@ def to_utc(t):
     return out, is_utc
 
 
-def main(folder):
-    files = sorted(Path(folder).glob("XAUUSD/1m/*/*/*.csv"))
+def main(folders, name="spot"):
+    files = sorted(f for x in folders for f in Path(x).glob("XAUUSD/1m/*/*/*.csv"))
     with Pool(4) as p: d = pd.DataFrame(np.concatenate(p.map(read, files, chunksize=50)), columns=list("tohlcv"))
     d["t"], d["utc"] = to_utc((d.t // 1000).astype("int64").to_numpy())
     d = d.sort_values(["t", "utc"]).drop_duplicates("t", keep="last")
@@ -42,10 +43,11 @@ def main(folder):
     ny = pd.to_datetime(d.t, unit="s", utc=True).dt.tz_convert("America/New_York")
     inside = int(((ny.dt.hour == 17) & (ny.dt.day_of_week < 4)).sum())
     DATA.mkdir(exist_ok=True)
-    np.savez_compressed(DATA / "spot.npz", **{k: d[k].to_numpy() for k in "tohlcv"})
-    print(f"spot {len(d):,} minutes, {ny.iloc[0]:%Y-%m-%d} to {ny.iloc[-1]:%Y-%m-%d}; {inside} of them inside the daily break (should be about 0)")
+    np.savez_compressed(DATA / f"{name}.npz", **{k: d[k].to_numpy() for k in "tohlcv"})
+    print(f"{name} {len(d):,} minutes, {ny.iloc[0]:%Y-%m-%d} to {ny.iloc[-1]:%Y-%m-%d}; {inside} of them inside the daily break (should be about 0)")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2: sys.exit(__doc__)
-    main(sys.argv[1])
+    args = sys.argv[1:]
+    if not args or args == ["old"]: sys.exit(__doc__)
+    main(args[1:], "old") if args[0] == "old" else main(args[:1])

@@ -2,6 +2,7 @@
 import ctypes, subprocess, sys
 from pathlib import Path
 import numpy as np, pandas as pd
+from dateutil.easter import easter
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
@@ -16,9 +17,26 @@ HALT_1430 = set("""2020-01-20 2020-02-17 2020-05-25 2020-07-03 2020-09-07 2020-1
 2026-06-19 2026-07-03 2026-09-07 2026-11-26""".split())
 HALT_1345 = set("""2020-11-27 2020-12-24 2021-11-26 2022-11-25 2023-11-24 2024-07-03 2024-11-29 2024-12-24 2025-07-03 2025-11-28
 2025-12-24 2026-11-27 2026-12-24""".split())
+
+
+def holidays(y):
+    """The same three lists by rule, for years before 2020: (closed, stops 14:30, stops 13:45)."""
+    day = lambda m, d: pd.Timestamp(y, m, d)
+    monday = lambda m, n: day(m, 1) + pd.Timedelta(days=(0 - day(m, 1).dayofweek) % 7 + 7 * (n - 1))
+    moved = lambda x: x + pd.Timedelta(days={5: -1, 6: 1}.get(x.dayofweek, 0))  # Saturday -> Friday, Sunday -> Monday
+    memorial = day(5, 31) - pd.Timedelta(days=day(5, 31).dayofweek)
+    thanks = day(11, 1) + pd.Timedelta(days=(3 - day(11, 1).dayofweek) % 7 + 21)
+    new_year = [] if day(1, 1).dayofweek == 5 else [moved(day(1, 1))]
+    closed = new_year + [pd.Timestamp(easter(y)) - pd.Timedelta(days=2), moved(day(12, 25))]
+    early = [x for x in (thanks + pd.Timedelta(days=1), day(12, 24)) if x.dayofweek < 5 and x not in closed]
+    return [{f"{x:%Y-%m-%d}" for x in k} for k in (closed, [monday(1, 3), monday(2, 3), memorial, moved(day(7, 4)), monday(9, 1), thanks], early)]
+
+
+for _y in range(2003, 2020):
+    for _all, _new in zip((CLOSED, HALT_1430, HALT_1345), holidays(_y)): _all |= _new
 COLS = ["eBar", "xBar", "dir", "qty", "ePx", "xPx", "pnl", "stop", "tp", "eng", "why", "mfe", "mae", "extra"]
 ENGINE = {1: "pullback", 2: "vwap", 3: "zone", 4: "sweep", 5: "ote"}
-EXIT = {1: "stop", 2: "target", 3: "4:15 flat", 4: "holiday/news"}
+EXIT = {1: "stop", 2: "target", 3: "4:15 flat", 4: "holiday/news", 5: "time stop"}
 
 
 def library():
@@ -74,6 +92,16 @@ class Gold:
     def at(self, when):
         return int(np.searchsorted(self.t, int(pd.Timestamp(when, tz=NY).timestamp())))
 
+    def gates(self, long=None, short=None, stop=None, target=None):
+        """Outside switches for run(gate=1, xStop=1, xTarget=1): where buys / sells may open, and (long, short) distances per bar."""
+        ones = np.ones(self.n, bool)
+        b = [np.ascontiguousarray(ones if x is None else x, dtype=np.uint8) for x in (long, short)]
+        f = [None if x is None else np.ascontiguousarray(x, dtype=np.float64) for x in (*(stop or (None, None)), *(target or (None, None)))]
+        assert all(len(x) == self.n for x in b + f if x is not None)
+        self._gates = b, f  # keep them alive: the C++ side only holds pointers
+        U = ctypes.POINTER(ctypes.c_ubyte)
+        self.lib.gates(*(x.ctypes.data_as(U) for x in b), *(None if x is None else self._ptr(x) for x in f))
+
     def run(self, **kw):
         args = " ".join(f"{k}={float(v)!r}" for k, v in kw.items()).encode()
         n = self.lib.simulate(args, self._ptr(self.buf), len(self.buf), self._ptr(self.eq))
@@ -85,6 +113,14 @@ class Gold:
         t["R"] = t.pnl / (t.stop * 10 * t.qty)
         t["engine"], t["exit"] = t.eng.map(ENGINE), t.why.map(EXIT)
         return t
+
+
+    def signals(self, **kw):
+        """Every raw signal of the script (bit mask per bar, see gold.cpp) and its stop distance, without position or day rules."""
+        self.run(**{**dict(dump=1, pbSkipAsia=0, eveSkip=0), **kw})
+        bits, stop = np.zeros(self.n, np.int32), np.zeros(self.n)
+        self.lib.signals(bits.ctypes.data_as(ctypes.POINTER(ctypes.c_int)), self._ptr(stop))
+        return bits, stop
 
 
 def line(t, name=""):

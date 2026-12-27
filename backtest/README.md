@@ -46,6 +46,21 @@ It **fails**, so there is no TradingView script for it. By year: +$162, -$485, -
 started in 2020 passed 24%, in 2021-2024 2% to 4%. Cheaper gold makes fixed fees weigh more, but with all prices doubled
 to about today's level the 15-minute OTE (-0.068R) and V11.0r (-0.044R) still lose.
 
+## V13 and its deciding test (written down before any price older than 2020 was read)
+V13 (`v13.py`) was found on 2020-2026: V11.0r's pullback, VWAP and zone signals (no sweeps), only when the signal candle
+has at least 1.25x the usual volume of its clock time, New York + Asia + London windows, stop 6 ATR, no target, no
+break-even, no trailing, flat at 4:15 PM, at most 2 trades per session. It was picked from 2,160 combinations, so its
+2020-2026 result (+4.9% of a day's range per trade, up in 7 of 7 years) is too kind by an unknown amount.
+
+The test: the same author's 2004-2019 archives, every year with at least 200 sessions of 1,000+ minutes, fees at today's
+share of the gold price, all other settings frozen. Run once. V13 **holds** only if all three are true, otherwise it **fails**:
+1. average per trade after fees above zero with t of at least 1.65 (trades of one day count together);
+2. more than half of the years up;
+3. a better average than V11.0r as it is on the same prices.
+
+Printed beside it but not deciding: 2R target, no volume filter, each session alone, and the trend vote at 8:00 AM (its
+own mark: t of at least 1.96 and more than half of the years up). If V13 fails there is no TradingView script for it.
+
 ## Simple ideas (`ideas.py`)
 6,315 rules: fixed hours, with the trend, following or fading an earlier move, opening ranges, yesterday's high and low.
 After costs every family lost on 2020-2022. The best rule's t-value is 1.5, and markets with random daily directions give
