@@ -1,5 +1,22 @@
 # Handoff: V12 Lucid eval, live
 
+## Dec 27 2026, later: what improves V11.0r (backtest/PATTERNS.md, plain words; backtest/README.md, details)
+- The user asked for V11.0r with options on and off, hourly to monthly structure, stops, break-evens, order flow and Monte
+  Carlo. Done on 2008-2019 and 2020-2026. All 19 years have now been looked at: only new trades can test a new rule.
+- One version held up, `backtest/asia.py`: Trade New York off, Enable Sweep Engine off, ATR Stop Multiple 6, Target (R) 50.
+  Entries midnight to 3:00 AM New York, out at 4:15 PM at the latest. +3.04% of a day's range per trade (about $29 on one
+  micro now), 17 of 19 years up; picked only from earlier years: 14 of 16 years up. V11.0r as it is: -$3 to -$4.
+- For one micro it also needs Equity Risk Per Trade 3, Asia Risk Size Multiplier 1 (otherwise the order size is 0), both
+  Contracts inputs 1, Eval Sprint Days 0.
+- Honest limits: Lucid 25K passed 46% / 41% (2008-2019 / 2020-2026) against 29% / 21% for V11.0r, so still more fails than
+  passes. Almost half of all months red, drops of about $7,000 per micro. In November 2026 it made about $220, V11.0r $3,430.
+- With $210 of room left an eval passes 14-17% of the time with it, 7-9% with V11.0r (safety buffer off).
+- Not on any chart. No Pine script was made; the live script and its alert are unchanged. Offered to the user: a separate
+  ready-to-paste copy with these settings.
+- On a TradingView chart (about two months of bars) it will look worse than V11.0r, because those months are the lucky ones.
+- V13 (busy candles) failed its one test on 2008-2019. The pass odds of a first eval simulator were wrong because it skipped
+  trades bigger than the room left; `backtest/lucid.py` is the corrected one and is tested against the script copy.
+
 ## Dec 27 2026: seven-year backtest, no edge (details: backtest/README.md)
 - V11.0r lost in every year from 2020 to 2025 on real gold prices and was down in 2026 until Nov 10: 3,128 trades,
   -$14,721 on 1 micro after costs. Only Oct 18 - Dec 2026, its tuning period, was good. Evals started on every day: 0-8% pass (2020-2024), 23% (Jun 2025 -

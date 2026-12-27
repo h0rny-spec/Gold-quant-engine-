@@ -8,7 +8,11 @@ from lab import Gold
 from run import OTE15, RULES, SLIDES
 from spot import to_utc
 
-CASES = {"v11": (5, {}), "slides": (5, dict(SLIDES, oteExcl=1)), "both": (5, SLIDES), "ote15": (15, OTE15)}
+pytest.importorskip("numba")
+from asia import ASIA
+from lucid import evals
+
+CASES = {"v11": (5, {}), "asia": (5, dict(ASIA, riskPct=100)), "slides": (5, dict(SLIDES, oteExcl=1)), "both": (5, SLIDES), "ote15": (15, OTE15)}
 
 
 @pytest.fixture(scope="module")
@@ -64,3 +68,41 @@ def test_archive_clock_repair(week, clock):
     fixed, is_utc = to_utc(written)
     assert (is_utc == (clock == "UTC")).all()
     assert (fixed == true).all()
+
+
+def eval_of(*days, **kw):
+    """Outcome of an eval that starts on day 0. Every day is a list of (risk, result, worst point, best point) in dollars."""
+    day = [d for d, trades in enumerate(days) for _ in trades]
+    return evals((np.array(day), *np.array([x for trades in days for x in trades], float).T), 0, 1 + len(days), days=len(days), **kw)[0]
+
+
+def test_eval_rules():
+    win, loss = (200, 420, -50, 430), (200, -204, -200, 10)
+    assert eval_of([win], [win], [win]) == 1  # $1,260
+    assert eval_of([win], [win]) == 3
+    assert eval_of([loss], [loss], [loss], [loss], [loss]) == 2  # -$1,020
+    assert eval_of([win, win], [win], [win]) == 1  # the $620 day cap trims the second win, so no day is above half of the profit
+    assert eval_of([win, win], [win], cap=5000) == 3  # the target is reached but the best day is two thirds of it
+    assert eval_of([win, win], *[[win]] * 4, cap=5000) == 1  # more green days bring it down to half
+    assert eval_of([win], [win], [loss], [loss], [loss], [loss]) == 3  # floor at -$160 after $840 of profit, money at $24
+    assert eval_of([win], [win], [loss], [loss], [loss], [loss], [loss]) == 2
+    assert eval_of([(200, 100, -150, 120)], so_far=(-900, 0, 0)) == 2  # it closed green but went through the floor on the way
+    assert eval_of([(200, 100, -150, 120)], so_far=(-900, 0, 0), touch=False) == 3
+    assert eval_of([(700, 900, -10, 950)] * 3) == 3  # more risk than the daily limit and the day cap allow: never taken
+
+
+def test_eval_player_agrees_with_the_script(prices):
+    """The exact copy of the script and the trade-by-trade player must end the same evals the same way."""
+    g = Gold(prices)
+    base = dict(tvPath=0, slip=0, comm=0)
+    t = g.run(research=1, riskPct=100, **base, **ASIA)
+    i = t.eBar.to_numpy()
+    trades = (g.day[i], t.stop.to_numpy() * 10, t.pnl.to_numpy(), t.mae.to_numpy() * 10, t.mfe.to_numpy() * 10)
+    days, first = 30, np.r_[np.flatnonzero(np.diff(g.day, prepend=-1)), g.n]
+    script = []
+    for s in range(len(first) - 1 - days):
+        g.run(evalStop=1, lucBuffer=0, lucBase=1, lucMax=1, sprintDays=0, riskPct=3, riskAsia=1, startBar=first[s], lucStartBar=first[s],
+              endBar=first[s + days], **base, **ASIA)
+        script.append({0: 3, 1: 1}.get(int(g.eq[0]), 2))
+    mine = evals(trades, 0, len(script) + days, days=days, touch=False)
+    assert len(set(script)) > 1 and (mine == script).mean() > .9

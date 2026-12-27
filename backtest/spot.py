@@ -3,6 +3,9 @@
     git clone --depth 1 https://github.com/parshant65-lang/gold-xauusd-1m-2020-2025-historical-data <folder>
     python backtest/spot.py <folder>                    2020 to Nov 2026 -> data/spot.npz
     python backtest/spot.py old <folder> [<folder> ...]  the same author's 2004-2019 archives -> data/old.npz
+    python backtest/spot.py join                        spot, then Binance's gold perpetual from Nov 10 2026 -> data/gold7.npz
+
+The older archives have the same address with 2015-2019, 2010-2014 or 2004-2009. `join` needs `run.py fetch` first.
 
 The archive says its times are UTC. Most daily files before mid-2025 are really on an Eastern European broker clock
 (2-3 hours ahead), and 2025 mixes both. The daily market break (17:00-18:00 New York) shows which clock a file uses.
@@ -51,7 +54,24 @@ def main(folders, name="spot"):
     print(f"{name} {len(d):,} minutes, {ny.iloc[0]:%Y-%m-%d} to {ny.iloc[-1]:%Y-%m-%d}; {inside} of them inside the daily break (should be about 0)")
 
 
+def join():
+    """The perpetual is scaled to spot's price and volume of the last day both have."""
+    spot, perp = (np.load(DATA / f"{k}.npz") for k in ("spot", "xau"))
+    cut = int(pd.Timestamp("2026-11-10 17:30", tz="America/New_York").timestamp())
+    t, i, j = np.intersect1d(spot["t"], perp["t"], return_indices=True)
+    day = (t >= cut - 86400) & (t < cut)
+    i, j = i[day], j[day]
+    price, volume = np.median(spot["c"][i] / perp["c"][j]), np.median(spot["v"][i] / np.maximum(perp["v"][j], 1e-9))
+    scale = dict(t=1, v=volume, **dict.fromkeys("ohlc", price))
+    a, b = spot["t"] < cut, perp["t"] >= cut
+    d = {k: np.r_[spot[k][a], perp[k][b] * scale[k]] for k in "tohlcv"}
+    np.savez_compressed(DATA / "gold7.npz", **d)
+    print(f"gold7 {len(d['t']):,} minutes, prices of the perpetual times {price:.5f}")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if not args or args == ["old"]: sys.exit(__doc__)
-    main(args[1:], "old") if args[0] == "old" else main(args[:1])
+    if args == ["join"]: join()
+    elif args[0] == "old": main(args[1:], "old")
+    else: main(args[:1])

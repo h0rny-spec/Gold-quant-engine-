@@ -1,19 +1,55 @@
-# backtest/: V11.0r and the OTE setup on seven years of real gold prices
+# backtest/: V11.0r, the OTE setup and gold's own patterns on 19 years of real prices
 
-**Result (Dec 27 2026): none of it makes money.** V11.0r lost in every year from 2020 to 2025 and was down in 2026
-until November; only the two months it was tuned on were good. The OTE setup from the slides loses alone and does not
-help V11.0r. The best OTE version failed the one test it had to pass. Do not buy or reset an eval to run any of them.
+**Result (Dec 27 2026).** V11.0r as it is loses: every year from 2020 to 2025, and 13 of 19 years when old prices are
+scaled to today's. The OTE setup and V13 failed the tests they had to pass. **One version held up: V11.0r with four inputs
+changed** (`asia.py`): entries only from midnight to 3:00 AM New York, a wide stop, no target. It still fails a Lucid 25K eval
+more often than it passes, and only new trades can confirm it. **Plain-words summary of everything: `PATTERNS.md`.**
 
 TradingView only shows about two months of 5-minute bars, and V11.0r was tuned on those two months. This folder copies
-its trading rules (`gold.cpp`) and runs them on public 1-minute prices: spot gold (2020 on), Binance's XAUUSDT gold
+its trading rules (`gold.cpp`) and runs them on public 1-minute prices: spot gold (2008 on), Binance's XAUUSDT gold
 perpetual (Dec 2025 on) and the PAX Gold token. Nothing here touches TradingView, alerts or an account.
 
 ```bash
-pip install numpy pandas pytest        # plus g++
+pip install numpy pandas numba pytest  # plus g++
 python backtest/run.py fetch           # Binance prices, then: check | v11 | ote | evals
 python backtest/spot.py <archive>      # spot gold (clone command inside the file), then: run.py years, run.py decide, ideas.py
+python backtest/spot.py old <archives>  # 2004-2019; and spot.py join for 2020 to Dec 2026 in one file
+python backtest/asia.py                # then also: structure.py [old], v13.py [old]
 python -m pytest backtest -q           # no download needed; includes a no-look-ahead test
 ```
+
+## The version that held up: `asia.py`
+Results are in % of a normal day's range per trade after fees (1% is about $10 on one micro now). Trades of one day count
+together in the t-values. Lucid: passed/failed within 6 months, 1 micro, no safety buffer, started on every trading day.
+
+| | 2008-2019 | 2020-2026 | All | Years up | Lucid 25K |
+|---|---|---|---|---|---|
+| V11.0r as it is | -0.37 | -0.35 | -0.36 (t -1.9) | 6 of 19 | 29/71, 21/79 |
+| `useNY=0 useSweep=0` | +0.88 | -0.11 | +0.51 (t +1.6) | 13 | 46/42, 18/70 |
+| + `stopAtr=6` | +1.71 | +2.38 | +1.95 (t +3.0) | 15 | 47/53, 42/58 |
+| + `rr=50` (= `ASIA`) | +2.62 (1,618 trades) | +3.79 (918) | **+3.04 (t +3.8)** | 17 | 46/54, 41/59 |
+
+It was put together after all 19 years had been seen, so the t-value is too kind. Two tests that allow for the search:
+- **Choose from the past:** every January from 2011 take the best of 560 mixes (7 session choices, 10 stops, 8 exits) on all
+  earlier years and trade it that year: +2.78% per trade (t 3.2), 14 of 16 years up, Asia every time. V11.0r's own mix over
+  the same years: -0.59%, 3 of 16.
+- **Luck:** with random sides per day the best of the 560 never reached the real best (t 4.3) in 4,000 tries.
+
+Controls, 2008-2019 / 2020-2026 (first version: no break-even, no trailing, +2.62 / +4.40): 15, 30 and 60 minutes late
++2.34 / +3.18, +1.87 / +3.63, +2.39 / +3.19; 4 ticks slippage a side +1.81 / +3.80, 10 ticks -0.64 / +1.68; the other side
+-3.38 / -2.25; random minutes from midnight to 3 AM with a random side -0.50 / -0.04, with the side of the last 12 hours
++0.99 / +2.22, so about half of the result is plain trend following. Trend strength of at least 25 gives +3.53 / +6.43 on half
+the trades. From Jan 20 to Nov 10 2026 spot gives +13.4 and the gold perpetual +11.4. With fees in old dollars instead of
+today's share of the price 2008-2019 is -0.07.
+
+The live script's news guard closes trades at 8:20 AM on CPI, jobs and PCE days. The backtest does not. Closing on all days
+with a big 8:30 candle would cost 0.4 to 0.8 of the result.
+
+## Pass odds: `lucid.py`
+It plays an eval trade by trade with the live script's own rules and fails the account when price touches the floor. Seen
+like the script (closed trades only) it ends 178 of 178 evals of `ASIA` in 2026 the same way as the exact copy, and 90-94% of
+V11.0r's, whose odds it overstates by about 6 points. The same trades with the edge and the fees taken out pass
+32-37% of the time.
 
 ## Seven years: Feb 1 2020 - Nov 10 2026, spot gold
 1 micro contract, no account limits, after 2 ticks slippage and $2 a round trip.
@@ -61,11 +97,22 @@ share of the gold price, all other settings frozen. Run once. V13 **holds** only
 Printed beside it but not deciding: 2R target, no volume filter, each session alone, and the trend vote at 8:00 AM (its
 own mark: t of at least 1.96 and more than half of the years up). If V13 fails there is no TradingView script for it.
 
+**Result: V13 FAILS** (run once, 2008-2019): 2,611 trades, +0.01% per trade (t 0.0), 5 of 12 years up. V11.0r as it is
+-0.37%, trend vote -0.97% (fails its own mark too), 2R target -0.42%, no volume filter +0.29%, New York -1.32%, London +0.97%,
+Asia +1.62% (t 1.0). Busy candles, its main idea, did worse than quiet ones in those years.
+
 ## Simple ideas (`ideas.py`)
 6,315 rules: fixed hours, with the trend, following or fading an earlier move, opening ranges, yesterday's high and low.
 After costs every family lost on 2020-2022. The best rule's t-value is 1.5, and markets with random daily directions give
 a best of 1.8. Two overlapping rules (follow the 21:00-01:00 move to 10:00, the 22:00-23:00 move to 15:00) were up in all
 seven years; random markets do at least that in 8% of cases, so that is not evidence. **No edge found.**
+
+## Structure of the chart: `structure.py`
+55 facts about hours, days, weeks and months against 40 coin-flip charts made of the same candles. 18 or 19 (one is
+borderline) differ in both periods. The list is in `PATTERNS.md`, together with the results of the studies whose scripts are
+not kept here: 208 switches, 884 exit rules, 1,269 single readings, breaks of highs and lows, real order flow, the Monte Carlo
+entry filter, and a machine-learning model on day, week and month readings (yearly retraining, after fees: Sharpe 0.7-1.0
+over 2012-2026, about the same as the simple Asia version).
 
 ## Is the copy right?
 On Nov 6 - Dec 11 it finds 32 of TradingView's 42 listed MGC trades within 10 minutes, all 32 with the same win or loss.

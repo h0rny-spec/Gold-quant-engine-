@@ -22,13 +22,13 @@ HALT_1345 = set("""2020-11-27 2020-12-24 2021-11-26 2022-11-25 2023-11-24 2024-0
 def holidays(y):
     """The same three lists by rule, for years before 2020: (closed, stops 14:30, stops 13:45)."""
     day = lambda m, d: pd.Timestamp(y, m, d)
-    monday = lambda m, n: day(m, 1) + pd.Timedelta(days=(0 - day(m, 1).dayofweek) % 7 + 7 * (n - 1))
-    moved = lambda x: x + pd.Timedelta(days={5: -1, 6: 1}.get(x.dayofweek, 0))  # Saturday -> Friday, Sunday -> Monday
-    memorial = day(5, 31) - pd.Timedelta(days=day(5, 31).dayofweek)
-    thanks = day(11, 1) + pd.Timedelta(days=(3 - day(11, 1).dayofweek) % 7 + 21)
-    new_year = [] if day(1, 1).dayofweek == 5 else [moved(day(1, 1))]
+    monday = lambda m, n: day(m, 1) + pd.Timedelta(days=(0 - day(m, 1).day_of_week) % 7 + 7 * (n - 1))
+    moved = lambda x: x + pd.Timedelta(days={5: -1, 6: 1}.get(x.day_of_week, 0))  # Saturday -> Friday, Sunday -> Monday
+    memorial = day(5, 31) - pd.Timedelta(days=day(5, 31).day_of_week)
+    thanks = day(11, 1) + pd.Timedelta(days=(3 - day(11, 1).day_of_week) % 7 + 21)
+    new_year = [] if day(1, 1).day_of_week == 5 else [moved(day(1, 1))]
     closed = new_year + [pd.Timestamp(easter(y)) - pd.Timedelta(days=2), moved(day(12, 25))]
-    early = [x for x in (thanks + pd.Timedelta(days=1), day(12, 24)) if x.dayofweek < 5 and x not in closed]
+    early = [x for x in (thanks + pd.Timedelta(days=1), day(12, 24)) if x.day_of_week < 5 and x not in closed]
     return [{f"{x:%Y-%m-%d}" for x in k} for k in (closed, [monday(1, 3), monday(2, 3), memorial, moved(day(7, 4)), monday(9, 1), thanks], early)]
 
 
