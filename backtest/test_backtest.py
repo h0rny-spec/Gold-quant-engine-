@@ -9,8 +9,10 @@ from run import OTE15, RULES, SLIDES
 from spot import to_utc
 
 pytest.importorskip("numba")
+import breaks
 from asia import ASIA
 from lucid import evals
+from payouts import life
 
 CASES = {"v11": (5, {}), "asia": (5, dict(ASIA, riskPct=100)), "slides": (5, dict(SLIDES, oteExcl=1)), "both": (5, SLIDES), "ote15": (15, OTE15)}
 
@@ -106,3 +108,32 @@ def test_eval_player_agrees_with_the_script(prices):
         script.append({0: 3, 1: 1}.get(int(g.eq[0]), 2))
     mine = evals(trades, 0, len(script) + days, days=days, touch=False)
     assert len(set(script)) > 1 and (mine == script).mean() > .9
+
+
+def test_breaks_do_not_look_ahead(prices):
+    """Prices that end earlier must give the same trades up to that day."""
+    g = Gold(prices)
+    full = breaks.trades(g, 0, g.n)
+    assert len(full) > 10 and set(full.kind) == {"week", "month"}
+    for share in (.4, .6, .8):
+        day = int(len(g.days) * share)
+        cut = prices["t"] < int(pd.Timestamp(f"{g.days[day]} 17:00", tz="America/New_York").timestamp())
+        h = Gold({k: v[cut] for k, v in prices.items()})
+        pd.testing.assert_frame_equal(breaks.trades(h, 0, h.n), full[full.day <= day].reset_index(drop=True))
+
+
+def test_payouts():
+    """One trade a day: (risk, result, worst, best)."""
+    win, loss = (200, 420, -50, 430), (200, -204, -200, 10)
+
+    def account(*days):
+        n = len(days)
+        return life(np.arange(n), np.arange(n), np.arange(1, n + 1), *np.array(days, float).T, 0., 0., 0.)
+
+    assert account(*[win] * 3) == (1, 0, 0)  # passed, nothing funded yet
+    assert account(*[win] * 8) == (1, 1, 900)  # five good days, $2,100: $1,000 goes out, 90% of it is yours
+    assert account(*[win] * 40) == (1, 5, 4500)  # five payouts at most
+    assert account(*[win] * 3, *[loss] * 9) == (1, 0, 0)
+    assert account(*[loss] * 9) == (0, 0, 0)
+    small = (100, 90, -20, 95)
+    assert account(*[win] * 3, *[small] * 30) == (1, 0, 0)  # $2,700 up, but no day of $100

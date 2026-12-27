@@ -1,9 +1,10 @@
-# backtest/: V11.0r, the OTE setup and gold's own patterns on 19 years of real prices
+# backtest/: V11.0r, the OTE setup and gold's own patterns on 22 years of real prices
 
 **Result (Dec 27 2026).** V11.0r as it is loses: every year from 2020 to 2025, and 13 of 19 years when old prices are
-scaled to today's. The OTE setup and V13 failed the tests they had to pass. **One version held up: V11.0r with four inputs
-changed** (`asia.py`): entries only from midnight to 3:00 AM New York, a wide stop, no target. It still fails a Lucid 25K eval
-more often than it passes, and only new trades can confirm it. **Plain-words summary of everything: `PATTERNS.md`.**
+scaled to today's. The OTE setup, V13 and breaks of last week's or month's high or low failed the tests they had to pass.
+**V11.0r with four inputs changed** (`asia.py`: entries only from midnight to 3:00 AM New York, a wide stop, no target) is better
+on every stretch of gold, untouched years included, but it **failed its test too**: it loses on oil and holds in no group of 24
+other markets. It passes 37 to 43 of 100 Lucid 25K evals, V11.0r 26. Nothing here is reliable. **Plain-words summary: `PATTERNS.md`.**
 
 TradingView only shows about two months of 5-minute bars, and V11.0r was tuned on those two months. This folder copies
 its trading rules (`gold.cpp`) and runs them on public 1-minute prices: spot gold (2008 on), Binance's XAUUSDT gold
@@ -14,11 +15,12 @@ pip install numpy pandas numba pytest  # plus g++
 python backtest/run.py fetch           # Binance prices, then: check | v11 | ote | evals
 python backtest/spot.py <archive>      # spot gold (clone command inside the file), then: run.py years, run.py decide, ideas.py
 python backtest/spot.py old <archives>  # 2004-2019; and spot.py join for 2020 to Dec 2026 in one file
-python backtest/asia.py                # then also: structure.py [old], v13.py [old]
+python backtest/asia.py                # then also: structure.py [old], v13.py [old], payouts.py (what one eval is worth)
+python backtest/spot.py oil <archive>  # then: fresh.py, breaks.py [new]; for the other markets see markets.py
 python -m pytest backtest -q           # no download needed; includes a no-look-ahead test
 ```
 
-## The version that held up: `asia.py`
+## The best version: `asia.py`
 Results are in % of a normal day's range per trade after fees (1% is about $10 on one micro now). Trades of one day count
 together in the t-values. Lucid: passed/failed within 6 months, 1 micro, no safety buffer, started on every trading day.
 
@@ -29,7 +31,8 @@ together in the t-values. Lucid: passed/failed within 6 months, 1 micro, no safe
 | + `stopAtr=6` | +1.71 | +2.38 | +1.95 (t +3.0) | 15 | 47/53, 42/58 |
 | + `rr=50` (= `ASIA`) | +2.62 (1,618 trades) | +3.79 (918) | **+3.04 (t +3.8)** | 17 | 46/54, 41/59 |
 
-It was put together after all 19 years had been seen, so the t-value is too kind. Two tests that allow for the search:
+It was put together after all 19 years had been seen, so the t-value is too kind. **It failed its test on new prices** (next
+section). Two tests on the same years that allow for the search:
 - **Choose from the past:** every January from 2011 take the best of 560 mixes (7 session choices, 10 stops, 8 exits) on all
   earlier years and trade it that year: +2.78% per trade (t 3.2), 14 of 16 years up, Asia every time. V11.0r's own mix over
   the same years: -0.59%, 3 of 16.
@@ -80,6 +83,36 @@ Rules unchanged, 1.1% of a normal day's range off every trade. Five groups (curr
 bonds, other commodities), two rules, so ten tries: a group **holds** at t of at least 2.6 with trades of one day counted once,
 is **worth a closer look** from 1.65, otherwise it does not hold. Not deciding, only printed: oil 2016-2020, and gold from this
 second feed (2006-2019), which shows whether the gold result depends on the source of the prices.
+
+**Result (run once): nothing holds, no group reaches even 1.65.** Per trade, t in brackets:
+
+| | ASIA | Week and month breaks |
+|---|---|---|
+| Currencies (6) | -0.73% (-1.6) | -1.86% (-1.7) |
+| US stock indexes (3) | -2.08% (-3.1) | -3.34% (-2.0) |
+| Other stock indexes (5) | +1.07% (+1.0) | +0.99% (+0.6) |
+| Bonds (4) | -3.76% (-2.8) | -3.61% (-2.9) |
+| Other commodities (5) | -0.99% (-1.3) | +0.96% (+0.9) |
+| Oil 2016-2020 | -1.60% (-1.6) | -0.85% (-0.2) |
+| **Gold, second feed 2006-2019** | **+2.96% (+3.4), 12 of 14 years up** | +4.47% (+1.9), 9 of 14 |
+
+So the gold result does not come from one broker's prices, but the pattern is gold's alone and cannot be spread over markets.
+
+## What one eval is worth: `payouts.py`
+Eval and funded stage played to the end, 1 micro, no buffer, up to a year each; of 100 evals, with the days in their real order /
+drawn at random. The payout rules are those in the live script (other sites agree; Lucid's own pages could not be opened).
+
+| | Pass | Ever pay out | Money back per eval |
+|---|---|---|---|
+| V11.0r as it is | 26 / 26 | 9 / 7 | $66 / $66 |
+| ASIA | 43 / 44 | 13 / 16 | $127 / $285 |
+| ASIA if a trade made $13 (untouched gold) | 37 / 37 | 9 / 11 | $79 / $170 |
+| ASIA if a trade made $0 | 32 / 31 | 6 / 8 | $47 / $106 |
+| ASIA if a trade made $100 | 83 / 84 | 69 / 65 | $2,157 / $2,095 |
+
+With no edge the best possible sequence of bets passes a 25K eval 36% of the time (38% without any costs), worked out exactly by
+going backwards from the target. So settings alone cannot do it; 80% needs an edge of about $90 a trade. Several sites say that
+Lucid bans all-or-nothing trading (a trade that wins or loses 80% of the loss limit), so no plan may rely on that.
 
 ## Pass odds: `lucid.py`
 It plays an eval trade by trade with the live script's own rules and fails the account when price touches the floor. Seen

@@ -1,7 +1,16 @@
 # Gold patterns: what held up and what didn't
 
 Dec 27 2026. Tested on 6.5 million one-minute candles of spot gold in two separate stretches: 2008-2019 and
-Feb 2020 - Dec 24 2026. A pattern counts as **held** only if it shows up in both.
+Feb 2020 - Dec 24 2026. A pattern counts as **held** only if it shows up in both. Afterwards the best ones were tried on prices
+no test had touched before: gold 2004-2007, oil and 23 other markets.
+
+## The short version
+- **V11.0r as it is loses** in every stretch of gold.
+- **The Asia version (section 1) is better than V11.0r in every stretch of gold, but it is not reliable.** It failed the test
+  set for it, because the same rule loses on oil. It holds in no group of 23 other markets either.
+- **An eval passes 37 to 43 times in 100 with it, 26 with V11.0r.** Only 9 to 16 in 100 ever pay out, 7 to 9 with V11.0r.
+- **Reliable would mean about $90 a trade** on one micro (80 of 100 evals passed). The Asia version made $25 to $37 on the
+  years it was picked on and $13 on the untouched ones. Nothing found here comes close to $90.
 
 Money is per trade on **1 micro (MGC), after fees, at today's size of the market**. Gold moves about $97 on a normal day
 now, which is $967 on one micro. Older years are scaled to that, so cheap and expensive gold count the same.
@@ -18,6 +27,30 @@ now, which is $967 on one micro. Older years are scaled to that, so cheap and ex
 Lucid column: 1 micro, a new eval started on every trading day, passed within 6 months (2008-2019 / 2020-2026), with the
 script's $250 safety buffer off. With it on, the last row is 40% / 36%.
 
+**On prices never used before** (each test written down first, then run once):
+
+| | V11.0r | Asia version |
+|---|---|---|
+| Gold 2004-2007 | -$13 a trade, 0 of 4 years up | +$13 a trade, 4 of 4 years up |
+| Oil 2008-2015 | loses, 1 of 8 years up | loses, 2 of 8 years up |
+| 23 other markets 2006-2020 (currencies, stock indexes, bonds, farm goods, gas) | not run | holds in no group of them |
+| Gold from a second source 2006-2019 | not run | +$29 a trade, 12 of 14 years up |
+
+The test counted gold and oil together, and together they lost: **failed**. The second source shows the gold numbers are no data
+error. 268 trades in 2004-2007 are too few to prove that the pattern is real.
+
+**What one eval is worth** (25K, 1 micro, up to a year for the eval and a year funded):
+
+| | Pass | Ever pay out | Average money back per eval |
+|---|---|---|---|
+| V11.0r | 26 of 100 | 7 to 9 of 100 | about $66 |
+| Asia version, edge as in the backtest | 43 of 100 | 13 to 16 of 100 | $127 to $285 |
+| Asia version, edge as on the untouched years | 37 of 100 | 9 to 11 of 100 | $79 to $170 |
+| No edge, best possible bets | 36 of 100 | | |
+
+The first dollar figure uses the days in their real order, the second one days drawn at random. The payout rules come from other
+sites, because Lucid's own help pages could not be opened from here.
+
 **The four inputs:** Trade New York Session off, Enable Sweep Engine off, ATR Stop Multiple 6, Target (R) 50. The script
 already skips 7 PM to midnight, so entries only happen from **midnight to 3:00 AM New York**. The wider stop also needs
 Equity Risk Per Trade 3 and Asia Risk Size Multiplier 1, or the order size comes out as 0. Both Contracts inputs at 1 and
@@ -31,7 +64,7 @@ years between new highs. Usual risk per trade $150 to $265.
 2016 +$5,680, 2017 +$6,230, 2018 +$1,510, 2019 -$2,720, 2020 +$4,000, 2021 +$6,730, 2022 -$3,690, 2023 +$2,050,
 2024 +$9,470, 2025 +$1,120, 2026 +$13,990.
 
-**Why it deserves more trust than the earlier ideas**
+**What speaks for it**
 - Choosing only from the past: every January from 2011 on, take the best of 560 mixes of session, stop and exit on the
   years before and trade it for that year. It picked Asia with a wide stop every time and was up in 14 of 16 years.
 - Luck: with the side of each day decided by a coin, the best of the 560 mixes never got that good in 4,000 tries.
@@ -39,7 +72,7 @@ years between new highs. Usual risk per trade $150 to $265.
   up to an hour late and double slippage all stay above zero in both stretches.
 
 **Weak points**
-- Only new trades can prove it now. All 19 years have been looked at.
+- It failed its test on new prices (see above), and on untouched gold it made less than half as much as before.
 - The profit sits in few trades: without the best 50 of 2,536 almost nothing is left.
 - About half of it is simply going with the last 12 hours. Sells made about 70% of the profit.
 - One micro is still big for a $1,000 limit. An eval still fails more often than it passes.
@@ -84,7 +117,8 @@ Enter when the 5-minute candle that first breaks the level also closes beyond it
 | Last week | +$36 | +$59 | 30 (12 of 19 years up) |
 | Last month | +$129 | +$62 | 7 (16 of 19 years up) |
 
-Last month's break is the steadiest pattern here, but 125 trades in 19 years is not much proof.
+Last month's break looked like the steadiest pattern here. On prices never used before, week and month breaks together made
+$26 a trade on gold 2004-2007 (2 of 4 years up) and lost on oil: **failed**. They hold in no group of the other markets either.
 
 **Fading a sweep loses.** Price takes a high or low, closes back inside, trade the other way: 13 of 14 tests lost, from the
 last hour up to last week. V11.0r's own sweep setup lost in all seven years from 2020 to 2026 and is part of what drags it.
@@ -139,4 +173,8 @@ measured the month before (trend, volatility, last result) told which month woul
 
 ## Tested and failed, don't repeat
 V11.0r as it is, the OTE setup, V13 (busy candles), New York only, fading sweeps, hourly and 4-hour levels, breaks of the
-Asia, London or New York range, quick time exits, early break-even, small targets, the Monte Carlo entry filter.
+Asia, London or New York range, quick time exits, early break-even, small targets, the Monte Carlo entry filter, breaks of last
+week's and last month's high or low, the Asia version on any market other than gold.
+
+The best-known published day-trading rule (S&P 500, "Beat the Market", 2024) is no way out either: an independent rebuild
+(github.com/EmilOhligs/Case-Study-Intraday-Momentum-Strategy) shows it has earned about nothing since it was published.

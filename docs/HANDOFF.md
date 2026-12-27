@@ -1,9 +1,22 @@
 # Handoff: V12 Lucid eval, live
 
+## Dec 27 2026, latest: the Asia version failed its test on new prices
+- The user answered the offer below with "we don't want worse we need better and reliable".
+- Tested once each, written down first: ASIA and the week/month breaks on gold 2004-2007 (never used before) and oil: both FAIL.
+  Gold alone was up (+$13 a trade, 4 of 4 years; V11.0r -$13, 0 of 4), oil down. On 24 other markets neither rule holds. A
+  second gold feed gives the same result as the first (+$29, 12 of 14 years), so the data is fine.
+- What one eval is worth (backtest/payouts.py): V11.0r passes 26 of 100, 7-9 ever pay out, about $66 back per eval. ASIA 43 of
+  100, 13-16 pay out, $127-$285; with the edge of the untouched years 37 of 100, 9-11 pay out, $79-$170.
+- With no edge the best possible bets pass 36 of 100. Passing 80 of 100 needs about $90 a trade; ASIA makes $13-$37.
+- The eval of Dec 24 ($24,808) from where it stands, buffer off: V11.0r 8-9 of 100, ASIA 12-16, paused 0.
+- Told the user: better than V11.0r yes, reliable no; do not buy an eval counting on it. Live script and alert unchanged.
+- Do not search the same prices again for a better rule. New ideas need prices that no test has used.
+
 ## Dec 27 2026, later: what improves V11.0r (backtest/PATTERNS.md, plain words; backtest/README.md, details)
 - The user asked for V11.0r with options on and off, hourly to monthly structure, stops, break-evens, order flow and Monte
   Carlo. Done on 2008-2019 and 2020-2026. All 19 years have now been looked at: only new trades can test a new rule.
-- One version held up, `backtest/asia.py`: Trade New York off, Enable Sweep Engine off, ATR Stop Multiple 6, Target (R) 50.
+- Best version, `backtest/asia.py` (it failed its later test on new prices, see above): Trade New York off, Enable Sweep
+  Engine off, ATR Stop Multiple 6, Target (R) 50.
   Entries midnight to 3:00 AM New York, out at 4:15 PM at the latest. +3.04% of a day's range per trade (about $29 on one
   micro now), 17 of 19 years up; picked only from earlier years: 14 of 16 years up. V11.0r as it is: -$3 to -$4.
 - For one micro it also needs Equity Risk Per Trade 3, Asia Risk Size Multiplier 1 (otherwise the order size is 0), both
