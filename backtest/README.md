@@ -45,6 +45,21 @@ today's share of the price 2008-2019 is -0.07.
 The live script's news guard closes trades at 8:20 AM on CPI, jobs and PCE days. The backtest does not. Closing on all days
 with a big 8:30 candle would cost 0.4 to 0.8 of the result.
 
+## ASIA on prices it has never seen: `fresh.py` (written down before the first run)
+Every study so far started in January 2008. The gold archive goes back to June 2004: those years were left out because they
+have fewer minutes (200-250 of 276 five-minute candles a day), and no rule was ever run on them. The oil archive (WTI,
+2005-2015) was downloaded today for this test. Checked before the run, without any trading result: no bad prints, and both
+clocks are right (jobs report at 8:30, oil report at 10:30 New York, summer and winter).
+
+The rule is `ASIA` with nothing changed. Gold: July 12 2004 - Dec 31 2007, fees at today's share of the price. Oil: 2008-2015,
+the years with full sessions, less 1.1% of a normal day's range per trade, which is what gold's fees were on ASIA's trades of
+2008-2026 (real oil fees are higher; the question is whether the pattern exists, not whether to trade oil). Run once:
+- **HOLDS** if gold and oil are each above zero after fees and together have a t of at least 1.65;
+- **FAILS** if together they are at zero or below;
+- **UNPROVEN** otherwise.
+
+If the edge is as big here as in 2008-2026 it passes about 9 times in 10; if it is half as big, about 4 in 10.
+
 ## Pass odds: `lucid.py`
 It plays an eval trade by trade with the live script's own rules and fails the account when price touches the floor. Seen
 like the script (closed trades only) it ends 178 of 178 evals of `ASIA` in 2026 the same way as the exact copy, and 90-94% of

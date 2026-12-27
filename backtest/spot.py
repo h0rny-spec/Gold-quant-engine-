@@ -4,6 +4,7 @@
     python backtest/spot.py <folder>                    2020 to Nov 2026 -> data/spot.npz
     python backtest/spot.py old <folder> [<folder> ...]  the same author's 2004-2019 archives -> data/old.npz
     python backtest/spot.py join                        spot, then Binance's gold perpetual from Nov 10 2026 -> data/gold7.npz
+    python backtest/spot.py oil <folder>                 the author's WTI crude oil 2005-2015 -> data/oil.npz
 
 The older archives have the same address with 2015-2019, 2010-2014 or 2004-2009. `join` needs `run.py fetch` first.
 
@@ -54,6 +55,16 @@ def main(folders, name="spot"):
     print(f"{name} {len(d):,} minutes, {ny.iloc[0]:%Y-%m-%d} to {ny.iloc[-1]:%Y-%m-%d}; {inside} of them inside the daily break (should be about 0)")
 
 
+def oil(folder):
+    """This archive's clock is right: the Wednesday oil report comes at 10:30 New York in every year, summer and winter."""
+    with Pool(4) as p: d = pd.DataFrame(np.concatenate(p.map(read, sorted(Path(folder).glob("USOIL/1m/*/*/*.csv")), chunksize=50)), columns=list("tohlcv"))
+    d["t"] = (d.t // 1000).astype("int64")
+    d = d.sort_values("t").drop_duplicates("t")
+    DATA.mkdir(exist_ok=True)
+    np.savez_compressed(DATA / "oil.npz", **{k: d[k].to_numpy() for k in "tohlcv"})
+    print(f"oil {len(d):,} minutes")
+
+
 def join():
     """The perpetual is scaled to spot's price and volume of the last day both have."""
     spot, perp = (np.load(DATA / f"{k}.npz") for k in ("spot", "xau"))
@@ -71,7 +82,8 @@ def join():
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if not args or args == ["old"]: sys.exit(__doc__)
+    if not args or args in (["old"], ["oil"]): sys.exit(__doc__)
     if args == ["join"]: join()
+    elif args[0] == "oil": oil(args[1])
     elif args[0] == "old": main(args[1:], "old")
     else: main(args[:1])
