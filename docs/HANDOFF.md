@@ -8,7 +8,15 @@
 - What one eval is worth (backtest/payouts.py): V11.0r passes 26 of 100, 7-9 ever pay out, about $66 back per eval. ASIA 43 of
   100, 13-16 pay out, $127-$285; with the edge of the untouched years 37 of 100, 9-11 pay out, $79-$170.
 - With no edge the best possible bets pass 36 of 100. Passing 80 of 100 needs about $90 a trade; ASIA makes $13-$37.
-- The eval of Dec 24 ($24,808) from where it stands, buffer off: V11.0r 8-9 of 100, ASIA 12-16, paused 0.
+- The eval of Dec 24 ($24,808) from where it stands, buffer off: V11.0r 8-9 of 100, ASIA 12-16, paused 0. The exact script
+  copy on 19 years, with a dip through the floor counted as a fail, gives 10 and 18. Half of these tries are over in 5 trading
+  days, 3 of 4 in 11. Only 3-6 of 100 ever pay out.
+- Offered on Dec 27, not decided yet: one last try with the ASIA settings in the live script's own inputs, no new script (Trade
+  New York off, Enable Sweep Engine off, Asia Risk Size Multiplier 1, Equity Risk 3, ATR Stop Multiple 6, Target (R) 50,
+  Contracts Normally 1, safety buffer 0, then the sync values and a new alert). Otherwise stop: delete the alert, cancel
+  CrossTrade and the paid TradingView plan.
+- Kalshi is looked after in the user's server chat (keep 1 contract and today's settings). `tools/idea_lab.py` there is best run
+  once on Jan 6: it scores data after Dec 25 separately, and recordings are pruned after 30 days, so not much later than that.
 - Told the user: better than V11.0r yes, reliable no; do not buy an eval counting on it. Live script and alert unchanged.
 - Do not search the same prices again for a better rule. New ideas need prices that no test has used.
 
