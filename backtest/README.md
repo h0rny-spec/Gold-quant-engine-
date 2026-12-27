@@ -60,6 +60,16 @@ the years with full sessions, less 1.1% of a normal day's range per trade, which
 
 If the edge is as big here as in 2008-2026 it passes about 9 times in 10; if it is half as big, about 4 in 10.
 
+**Result (run once): FAILS.** Gold 2004-2007: 268 trades, +1.33% per trade (t 0.6), up in all 4 years; V11.0r as it is on the
+same prices -1.35% (t -2.7), 0 of 4. Oil: 1,032 trades, -1.56% (t -2.0), 2 of 8 years up; V11.0r -1.07% (t -4.8). Together
+-0.97% (t -1.2). So the pattern is not a general one, and on unseen gold it was less than half as big as in 2008-2026.
+
+## Breaks of last week's and last month's high or low: `breaks.py` (written down before its run on unseen prices)
+Seen on 2008-2026: the first 5-minute candle of a week or month that trades beyond the last one's high or low and closes there,
+followed to 4:15 PM with a stop of 40% of a normal day's range: 685 trades, +5.5% (2008-2019) and +6.1% (2020-2026) per trade
+after fees. Same unseen prices, same fees and same three outcomes as for `ASIA` above; week and month trades count together,
+trades of one day once. If the edge is as big as before it passes about 7 times in 10; if half as big, 3 in 10.
+
 ## Pass odds: `lucid.py`
 It plays an eval trade by trade with the live script's own rules and fails the account when price touches the floor. Seen
 like the script (closed trades only) it ends 178 of 178 evals of `ASIA` in 2026 the same way as the exact copy, and 90-94% of
