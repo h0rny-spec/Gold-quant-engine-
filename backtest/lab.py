@@ -1,0 +1,91 @@
+"""Loads 1-minute gold prices, builds MGC-style bars (New York time, daily break, holidays) and runs gold.cpp."""
+import ctypes, subprocess, sys
+from pathlib import Path
+import numpy as np, pandas as pd
+
+HERE = Path(__file__).resolve().parent
+DATA = HERE / "data"
+NY = "America/New_York"
+CLOSED = {"2020-12-25", "2021-01-01", "2021-04-02", "2022-04-15", "2022-12-26", "2023-01-02", "2023-04-07", "2023-12-25",
+          "2024-01-01", "2024-03-29", "2024-12-25", "2025-01-01", "2025-04-18", "2025-12-25", "2026-01-01", "2026-04-03", "2026-12-25"}
+HALT_1430 = {"2025-01-20", "2025-02-17", "2025-05-26", "2025-06-19", "2025-07-04", "2025-09-01", "2025-11-27", "2026-01-19",
+             "2026-02-16", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26"}
+HALT_1345 = {"2025-07-03", "2025-11-28", "2025-12-24", "2026-11-27", "2026-12-24"}
+COLS = ["eBar", "xBar", "dir", "qty", "ePx", "xPx", "pnl", "stop", "tp", "eng", "why", "mfe", "mae", "extra"]
+ENGINE = {1: "pullback", 2: "vwap", 3: "zone", 4: "sweep", 5: "ote"}
+EXIT = {1: "stop", 2: "target", 3: "4:15 flat", 4: "holiday/news"}
+
+
+def library():
+    so, src = HERE / "gold.so", [HERE / "gold.cpp", HERE / "ote.h"]
+    if not so.exists() or so.stat().st_mtime < max(f.stat().st_mtime for f in src):
+        tmp = so.with_suffix(f".{np.random.default_rng().integers(1 << 40)}")
+        subprocess.run(["g++", "-O2", "-shared", "-fPIC", "-std=c++17", "-o", str(tmp), str(src[0])], check=True)
+        tmp.replace(so)
+    return ctypes.CDLL(str(so))
+
+
+class Gold:
+    """One price history at one chart size (tf minutes). Only one can be active per process: the C++ side keeps it."""
+
+    def __init__(self, src, start=None, end=None, tf=5, tick=0.1):
+        z = src if isinstance(src, dict) else np.load(DATA / f"{src}.npz")
+        d = pd.DataFrame({k: z[k] for k in "tohlcv"})
+        ny = pd.to_datetime(d.t, unit="s", utc=True).dt.tz_convert(NY)
+        keep = np.ones(len(d), bool)
+        if start: keep &= (ny >= pd.Timestamp(start, tz=NY)).to_numpy()
+        if end: keep &= (ny < pd.Timestamp(end, tz=NY)).to_numpy()
+        bm, dow = (ny.dt.hour * 60 + ny.dt.minute).to_numpy(), (ny.dt.day_of_week.to_numpy() + 1) % 7  # Sunday = 0
+        date = ny.dt.strftime("%Y-%m-%d").to_numpy()
+        tday = (ny + pd.Timedelta(hours=6)).dt.strftime("%Y-%m-%d").to_numpy()  # the trading day starts at 18:00
+        keep &= ~((dow == 6) | ((dow == 0) & (bm < 1080)) | ((dow == 5) & (bm >= 1020)) | ((bm >= 1020) & (bm < 1080)))
+        keep &= ~np.isin(tday, list(CLOSED))
+        keep &= ~(np.isin(date, list(HALT_1430)) & (bm >= 870) & (bm < 1080))
+        keep &= ~(np.isin(date, list(HALT_1345)) & (bm >= 825) & (bm < 1080))
+        d, bm, dow, date, tday = d[keep], bm[keep], dow[keep], date[keep], tday[keep]
+        o, h, l, c = (np.ascontiguousarray(np.round(np.round(d[k].to_numpy(float) / tick) * tick, 4)) for k in "ohlc")
+        v = np.ascontiguousarray(d.v.to_numpy(float))
+        g = d.t.to_numpy() // (60 * tf)
+        m0 = np.flatnonzero(np.r_[True, g[1:] != g[:-1]])
+        m1 = np.r_[m0[1:], len(g)]
+        self.n, self.t = len(m0), g[m0] * 60 * tf
+        self.o, self.c = o[m0].copy(), c[m1 - 1].copy()
+        self.h, self.l, self.v = np.maximum.reduceat(h, m0), np.minimum.reduceat(l, m0), np.add.reduceat(v, m0)
+        self.tday, self.ny = tday[m0], pd.to_datetime(self.t, unit="s", utc=True).tz_convert(NY)
+        self.days, day = np.unique(self.tday, return_inverse=True)
+        td = pd.to_datetime(self.tday)
+        week = np.unique((td - pd.to_timedelta(td.day_of_week, unit="D")).strftime("%Y-%m-%d"), return_inverse=True)[1]
+        self.day = day.astype(np.int32)
+        ints = [bm[m0] // tf * tf, dow[m0], day, week, np.isin(date[m0], list(HALT_1430 | HALT_1345)),
+                np.where(date[m0] == "2026-12-23", 2, 0), m0, m1]
+        self._keep = [self.o, self.h, self.l, self.c, self.v] + [np.ascontiguousarray(x, dtype=np.int32) for x in ints]
+        self._one = [o, h, l, c, v]
+        D, I = ctypes.POINTER(ctypes.c_double), ctypes.POINTER(ctypes.c_int)
+        ptr = lambda x: x.ctypes.data_as(D if x.dtype == np.float64 else I)
+        self.lib, self._ptr = library(), ptr
+        self.lib.setup(self.n, *map(ptr, self._keep), len(o), *map(ptr, self._one))
+        self.buf, self.eq = np.zeros((20000, len(COLS))), np.zeros(self.n)
+
+    def at(self, when):
+        return int(np.searchsorted(self.t, int(pd.Timestamp(when, tz=NY).timestamp())))
+
+    def run(self, **kw):
+        args = " ".join(f"{k}={float(v)!r}" for k, v in kw.items()).encode()
+        n = self.lib.simulate(args, self._ptr(self.buf), len(self.buf), self._ptr(self.eq))
+        if n < 0: raise ValueError(f"unknown setting in {kw}")
+        t = pd.DataFrame(self.buf[:n].copy(), columns=COLS)
+        t["eBar"], t["xBar"] = t.eBar.astype(int), t.xBar.astype(int)
+        t["et"], t["xt"] = self.ny[t.eBar], self.ny[t.xBar]
+        t["day"] = self.tday[t.eBar] if n else []
+        t["R"] = t.pnl / (t.stop * 10 * t.qty)
+        t["engine"], t["exit"] = t.eng.map(ENGINE), t.why.map(EXIT)
+        return t
+
+
+def line(t, name=""):
+    if len(t) < 2: return f"{name:<36} {len(t)} trades"
+    win, loss, r = t.pnl[t.pnl > 0].sum(), -t.pnl[t.pnl < 0].sum(), t.R
+    eq = t.pnl.cumsum()
+    dd = (eq.cummax().clip(lower=0) - eq).max()
+    return (f"{name:<36} {len(t):4d} trades  win {100 * (t.pnl > 0).mean():3.0f}%  PF {win / loss if loss else np.inf:5.2f}  "
+            f"avg {r.mean():+.3f}R ±{1.96 * r.std() / np.sqrt(len(r)):.2f}  ${t.pnl.sum():+7.0f}  max drawdown ${dd:.0f}")

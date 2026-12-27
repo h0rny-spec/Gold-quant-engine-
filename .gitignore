@@ -5,3 +5,6 @@ __pycache__/
 *.json
 *.csv
 *.xlsx
+# downloaded prices and the compiled tester
+backtest/data/
+backtest/*.so

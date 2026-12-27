@@ -8,6 +8,7 @@ account.
 | `pine/Gold_V12_0_Lucid.pine` | **V12.0** (Pine v6): regime engine, profit-lock ladder, Green-Day Guard, red-day protocol, account-anchored gates, Modules A/B/C (off until validated), V11.0r Parity Mode |
 | `pine/Gold_V11_0r_Lucid.pine` | The V11.0r baseline, unchanged |
 | `docs/V12_ARCHITECTURE.md` | Audit, architecture, quant rationale, recommended settings, acceptance criteria and validation protocol |
+| `backtest/` | V11.0r's rules and the OTE setup on more than a year of real gold prices: results and how to rerun them |
 | `validation/lucid_mc.py` | Trade-list report, Monte Carlo (30k paths, baseline/stress/severe), Lucid eval/funded simulation, A/B tests, walk-forward + PBO |
 
 **V12.0 is not backtested yet.** Validate it with `docs/V12_ARCHITECTURE.md` section 6 before using it with real money.

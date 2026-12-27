@@ -1,5 +1,14 @@
 # Handoff: V12 Lucid eval, live
 
+## Dec 27 2026: long backtest and the OTE test (details: backtest/README.md)
+- Live script: pine/Gold_V11_0r_Live.pine since Dec 21. Orders reach Tradovate. After the Dec 22 loss the room ($210) is
+  under the $250 buffer, so the script pauses itself. Open choice for the user: leave paused, lower the buffer, or reset.
+- V11.0r has no edge outside its tuning period: Jan 20 - Oct 17 2026 = 331 trades, PF 0.93. Evals started on every
+  trading day of 2026: 22% pass. The 72% / 0.55% odds in the script header came from the tuning period: do not quote them.
+- The OTE setup from the user's TikTok slides does not help V11.0r (21% pass). No Pine change was made.
+- Lead, not proven: a 15-minute OTE version (+0.40R, 154 trades, Jun 2025 - Dec 2026). Next step: test it once, rules
+  frozen, on real 1-minute gold for 2020-2025. Only if it holds, write a separate TradingView script for it.
+
 ## Dec 21 2026, ~12:40 AM NY: LIVE ON PLAIN V11.0r (user's choice)
 - Original pine/Gold_V11_0r_Lucid.pine (copy: Gold_V11_0r_Lucid.txt). Account Start (UTC box) 2026-12-21 05:30
   (12:30 AM NY). Sync -119 / 598 / 598 / 7. One alert ("Order fills and alert() function calls",
