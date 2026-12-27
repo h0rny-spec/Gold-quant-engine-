@@ -70,6 +70,17 @@ followed to 4:15 PM with a stop of 40% of a normal day's range: 685 trades, +5.5
 after fees. Same unseen prices, same fees and same three outcomes as for `ASIA` above; week and month trades count together,
 trades of one day once. If the edge is as big as before it passes about 7 times in 10; if half as big, 3 in 10.
 
+**Result (run once): FAILS.** Gold 2004-2007: 143 trades, +2.7% (t 0.6), 2 of 4 years up. Oil: 274 trades, -3.6% (t -1.3), 2 of
+8. Together -1.45% (t -0.6).
+
+## Both rules on 24 other markets: `markets.py` (written down before its first run)
+If one of the rules works on a group of related markets, trading several at once would make results steadier. Prices: Oanda's
+1-minute history, January 2006 - May 14 2020, all clocks checked with the 8:30 jobs report and the 10:30 oil and gas reports.
+Rules unchanged, 1.1% of a normal day's range off every trade. Five groups (currencies, US stock indexes, other stock indexes,
+bonds, other commodities), two rules, so ten tries: a group **holds** at t of at least 2.6 with trades of one day counted once,
+is **worth a closer look** from 1.65, otherwise it does not hold. Not deciding, only printed: oil 2016-2020, and gold from this
+second feed (2006-2019), which shows whether the gold result depends on the source of the prices.
+
 ## Pass odds: `lucid.py`
 It plays an eval trade by trade with the live script's own rules and fails the account when price touches the floor. Seen
 like the script (closed trades only) it ends 178 of 178 evals of `ASIA` in 2026 the same way as the exact copy, and 90-94% of
