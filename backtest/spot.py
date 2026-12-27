@@ -1,0 +1,51 @@
+"""Reads the public spot gold archive (1-minute XAUUSD, 2020 to Nov 2026) and repairs its clock.
+
+    git clone --depth 1 https://github.com/parshant65-lang/gold-xauusd-1m-2020-2025-historical-data <folder>
+    python backtest/spot.py <folder>
+
+The archive says its times are UTC. Most daily files before mid-2025 are really on an Eastern European broker clock
+(2-3 hours ahead), and 2025 mixes both. The daily market break (17:00-18:00 New York) shows which clock a file uses.
+"""
+import sys
+from multiprocessing import Pool
+from pathlib import Path
+import numpy as np, pandas as pd
+from lab import DATA
+
+
+def read(f):
+    return pd.read_csv(f, usecols=["timestamp", "open", "high", "low", "close", "volume"]).to_numpy(float)
+
+
+def to_utc(t):
+    """Archive seconds -> true UTC seconds, plus a flag for the files that already were UTC."""
+    ts = pd.to_datetime(t, unit="s")
+    date = ts.strftime("%Y-%m-%d").to_numpy()
+    n = pd.crosstab(date, ts.hour.to_numpy()).reindex(columns=range(24), fill_value=0)  # minutes in each hour of each file
+    sunday = pd.to_datetime(n.index).day_of_week == 6
+    east = (n[21] >= 20) & (n[22] >= 20) & ((n[0] <= 5) | (n[23] <= 5)) & ~sunday
+    utc = ((n[0] >= 20) & ((n[21] <= 5) | (n[22] <= 5))) | sunday
+    clock = pd.Series(np.where(utc, "utc", np.where(east, "east", None)), index=n.index).ffill().bfill()  # short holidays: as the day before
+    is_utc = (clock.loc[date] == "utc").to_numpy()
+    fixed = ts[~is_utc].tz_localize("Europe/Athens", ambiguous=False, nonexistent="shift_forward").tz_convert("UTC").tz_localize(None)
+    out = t.copy()
+    out[~is_utc] = ((fixed - pd.Timestamp(0)) // pd.Timedelta(seconds=1)).to_numpy()
+    return out, is_utc
+
+
+def main(folder):
+    files = sorted(Path(folder).glob("XAUUSD/1m/*/*/*.csv"))
+    with Pool(4) as p: d = pd.DataFrame(np.concatenate(p.map(read, files, chunksize=50)), columns=list("tohlcv"))
+    d["t"], d["utc"] = to_utc((d.t // 1000).astype("int64").to_numpy())
+    d = d.sort_values(["t", "utc"]).drop_duplicates("t", keep="last")
+    assert (d.h >= d[["o", "c"]].max(axis=1)).all() and (d.l <= d[["o", "c"]].min(axis=1)).all() and (d.l > 0).all()
+    ny = pd.to_datetime(d.t, unit="s", utc=True).dt.tz_convert("America/New_York")
+    inside = int(((ny.dt.hour == 17) & (ny.dt.day_of_week < 4)).sum())
+    DATA.mkdir(exist_ok=True)
+    np.savez_compressed(DATA / "spot.npz", **{k: d[k].to_numpy() for k in "tohlcv"})
+    print(f"spot {len(d):,} minutes, {ny.iloc[0]:%Y-%m-%d} to {ny.iloc[-1]:%Y-%m-%d}; {inside} of them inside the daily break (should be about 0)")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2: sys.exit(__doc__)
+    main(sys.argv[1])

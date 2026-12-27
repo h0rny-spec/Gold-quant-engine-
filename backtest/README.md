@@ -46,3 +46,9 @@ The pass odds in the V11.0r header came from the tuning period only, so they are
 is rough ($1 price steps, 40-70% of the 5-minute movement is bounce), and adding the same roughness to the clean 2026
 prices cuts the edge from +0.62R to about zero, so it can neither confirm nor rule it out. It needs real 1-minute gold
 prices for 2020-2025, run once with the rules frozen. Do not trade it live before that.
+
+## The deciding test, written down before running it (Dec 27 2026)
+- Data: the public spot gold archive (`spot.py`), Feb 1 2020 - May 31 2025. Never used for any choice above.
+- Rules: `OTE15` exactly as committed in 6da40dc, 2 ticks slippage, $2 a round trip, 1 contract. One run.
+- **Holds** if the average trade is above zero and its 95% range (resampled by day) is too. **Fails** if the average is
+  zero or less. Anything between is **unproven**. Only "holds" leads to a TradingView script.
