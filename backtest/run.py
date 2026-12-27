@@ -1,4 +1,4 @@
-"""Backtests of V11.0r and the OTE setup on more than a year of real gold prices. See README.md.
+"""Backtests of V11.0r and the OTE setup on real gold prices. See README.md.
 
     pip install numpy pandas
     python backtest/run.py fetch       # Binance's public archive, about 70 MB, 1-minute prices
@@ -6,6 +6,8 @@
     python backtest/run.py v11         # V11.0r by month and by engine
     python backtest/run.py ote         # the OTE setup: slides version and the 15-minute version
     python backtest/run.py evals       # a Lucid eval started on every trading day
+    python backtest/run.py years       # everything on spot gold, Feb 2020 - Nov 2026, year by year (needs spot.py first)
+    python backtest/run.py decide      # the 15-minute version's one deciding test, Feb 2020 - May 2025
 """
 import io, sys, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -101,11 +103,11 @@ def ote():
 
 
 def eval_job(job):
-    name, (where, start, end), tf, kw, sessions = job
+    name, (where, start, end), tf, kw, sessions, *year = job  # year: only starts in that year
     g = Gold(**where, tf=tf); lo, hi = g.at(start), g.at(end); out = []
     first = [g.at(pd.Timestamp(d) - pd.Timedelta(hours=6)) for d in g.days]
     for i in range(len(first) - sessions):
-        if first[i] >= lo and first[i + sessions] <= hi:
+        if first[i] >= lo and first[i + sessions] <= hi and g.days[i].startswith(tuple(year) or ""):
             g.run(tvPath=0, evalStop=1, startBar=first[i], lucStartBar=first[i], endBar=first[i + sessions], **kw); out.append(g.eq[0])
     out = np.array(out)
     return f"{name:<38} {len(out):3d} starts  passed {100 * (out == 1).mean():3.0f}%  stopped at the floor {100 * (out > 1).mean():3.0f}%  still open {100 * (out == 0).mean():3.0f}%"
@@ -120,7 +122,57 @@ def evals():
         print(r)
 
 
+def day_range(t, n=5000):
+    """95% range of the average trade, resampling whole days."""
+    g = t.groupby("day").R.agg(["sum", "size"]).to_numpy()
+    pick = g[np.random.default_rng(1).integers(0, len(g), (n, len(g)))].sum(axis=1)
+    return np.quantile(pick[:, 0] / pick[:, 1], [.025, .975])
+
+
+def year_job(job):
+    name, tf, kw = job
+    g = Gold("spot", tf=tf)
+    t = g.run(**RULES, **kw, startBar=g.at("2020-02-01"), endBar=g.at("2026-11-10 17:00"))
+    lo, hi = day_range(t)
+    rows = [line(t, name), f"   95% range of the average trade: {lo:+.3f}R to {hi:+.3f}R"]
+    return "\n".join(rows + ["   " + line(x, str(y)) for y, x in t.groupby(t.et.dt.tz_convert("America/New_York").dt.year)])
+
+
+def years():
+    rules = [("V11.0r", 5, {}), ("V11.0r + slides OTE", 5, SLIDES), ("slides OTE alone", 5, dict(SLIDES, oteExcl=1)),
+             ("15-minute OTE (picked on Jun 2025 on)", 15, OTE15)]
+    late = [("Jun 2025 - Jan 2026", (dict(src="spot", start="2025-04-15", end="2026-01-25"), "2025-06-01 18:00", "2026-01-20 17:00")),
+            ("Jan 20 - Nov 10 2026", (dict(src="spot", start="2025-11-15"), "2026-01-20 18:00", "2026-11-10 17:00"))]
+    with Pool(4) as p:
+        print("\n".join(p.map(year_job, rules, chunksize=1)))
+        for n in (45, 110):
+            print(f"\nV11.0r in a Lucid 25K eval started on every trading day, {n} trading days each")
+            for r in p.map(eval_job, [(name, where, 5, {}, n) for name, where in late], chunksize=1): print(r)
+
+
+def decide_job(job):
+    name, tf, kw = job
+    g = Gold("spot", end="2025-06-01", tf=tf)
+    when = dict(startBar=g.at("2020-02-01"), endBar=g.at("2025-05-31"))
+    t, free = g.run(**RULES, **kw, **when), g.run(**RULES, **kw, **when, slip=0, comm=0)
+    lo, hi = day_range(t)
+    rows = [line(t, f"{name}, Feb 2020 - May 2025"), f"   95% range of the average trade: {lo:+.3f}R to {hi:+.3f}R"]
+    rows += ["   " + line(x, str(y)) for y, x in t.groupby(t.et.dt.year)] + ["   " + line(free, "before any costs")]
+    return "\n".join(rows)
+
+
+def decide():
+    rules = [("15-minute OTE", 15, OTE15), ("V11.0r", 5, {})]
+    with Pool(4) as p:
+        print("\n".join(p.map(decide_job, rules)))
+        years = [(dict(src="spot", start=f"{y - 1}-11-15" if y > 2020 else None, end=f"{y + 1}-07-01" if y < 2025 else "2025-06-01"),
+                  f"{y}-02-01 18:00" if y == 2020 else f"{y}-01-01 18:00", f"{y + 1}-06-30 17:00" if y < 2025 else "2025-05-30 17:00") for y in range(2020, 2025)]
+        jobs = [(f"{n}, started in {w[1][:4]}", w, tf, kw, 110, w[1][:4]) for n, tf, kw in rules for w in years]
+        print("\nLucid 25K eval started on every trading day, 110 trading days each")
+        for r in p.map(eval_job, jobs, chunksize=1): print(r)
+
+
 if __name__ == "__main__":
-    todo = {"fetch": fetch, "check": check, "v11": v11, "ote": ote, "evals": evals}
+    todo = {"fetch": fetch, "check": check, "v11": v11, "ote": ote, "evals": evals, "years": years, "decide": decide}
     if len(sys.argv) != 2 or sys.argv[1] not in todo: sys.exit(__doc__)
     todo[sys.argv[1]]()

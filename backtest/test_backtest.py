@@ -6,6 +6,7 @@ import numpy as np, pandas as pd, pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lab import Gold
 from run import OTE15, RULES, SLIDES
+from spot import to_utc
 
 CASES = {"v11": (5, {}), "slides": (5, dict(SLIDES, oteExcl=1)), "both": (5, SLIDES), "ote15": (15, OTE15)}
 
@@ -49,3 +50,17 @@ def test_trade_math(prices, case):
 def test_unknown_setting_is_refused(prices):
     with pytest.raises(ValueError):
         Gold(prices).run(oteTypo=1)
+
+
+@pytest.mark.parametrize("week", ["2023-01-08", "2023-03-12", "2023-03-26", "2023-07-09", "2023-10-29", "2023-11-05"])
+@pytest.mark.parametrize("clock", ["UTC", "Europe/Athens"])
+def test_archive_clock_repair(week, clock):
+    """A normal week written on either clock must come back as true UTC, also when the US and Europe change clocks on different days."""
+    ny = pd.date_range(f"{week} 18:00", periods=5 * 1440 - 60, freq="min", tz="America/New_York")
+    ny = ny[ny.hour != 17]  # the daily break
+    seconds = lambda t: ((t - pd.Timestamp(0)) // pd.Timedelta(seconds=1)).to_numpy()
+    true = seconds(ny.tz_convert("UTC").tz_localize(None))
+    written = seconds(ny.tz_convert(clock).tz_localize(None))
+    fixed, is_utc = to_utc(written)
+    assert (is_utc == (clock == "UTC")).all()
+    assert (fixed == true).all()
