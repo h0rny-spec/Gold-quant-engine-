@@ -6,12 +6,15 @@
 
 The archive says its times are UTC. Most daily files before mid-2025 are really on an Eastern European broker clock
 (2-3 hours ahead), and 2025 mixes both. The daily market break (17:00-18:00 New York) shows which clock a file uses.
+Files before May 9 2011 are one hour different (Central European time): their daily activity curve fits only that clock.
 """
 import sys
 from multiprocessing import Pool
 from pathlib import Path
 import numpy as np, pandas as pd
 from lab import DATA
+
+CENTRAL_UNTIL = pd.Timestamp("2011-05-09")
 
 
 def read(f):
@@ -28,9 +31,10 @@ def to_utc(t):
     utc = ((n[0] >= 20) & ((n[21] <= 5) | (n[22] <= 5))) | sunday
     clock = pd.Series(np.where(utc, "utc", np.where(east, "east", None)), index=n.index).ffill().bfill()  # short holidays: as the day before
     is_utc = (clock.loc[date] == "utc").to_numpy()
-    fixed = ts[~is_utc].tz_localize("Europe/Athens", ambiguous=False, nonexistent="shift_forward").tz_convert("UTC").tz_localize(None)
     out = t.copy()
-    out[~is_utc] = ((fixed - pd.Timestamp(0)) // pd.Timedelta(seconds=1)).to_numpy()
+    for zone, part in (("Europe/Berlin", ~is_utc & (ts < CENTRAL_UNTIL)), ("Europe/Athens", ~is_utc & (ts >= CENTRAL_UNTIL))):
+        fixed = ts[part].tz_localize(zone, ambiguous=False, nonexistent="shift_forward").tz_convert("UTC").tz_localize(None)
+        out[part] = ((fixed - pd.Timestamp(0)) // pd.Timedelta(seconds=1)).to_numpy()
     return out, is_utc
 
 
