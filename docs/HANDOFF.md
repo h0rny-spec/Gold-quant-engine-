@@ -62,6 +62,8 @@ settings it opens nothing before midnight.
 - **Failed, don't repeat:** the OTE setup, V13 (busy candles), New York only, fading sweeps, breaks of hourly to monthly highs and
   lows and of session ranges, tight stops, close targets, early break-even, time exits, order flow, a Monte Carlo entry
   filter, 6,315 simple day-trading rules.
+- **Repairs of V11.0r** (Dec 30: sweeps off, wider stop, trend filter, 72 Asia mixes, no VWAP) failed their marks too. Table at the end
+  of `backtest/PATTERNS.md`.
 - All these gold prices are used up. A new idea needs prices no test has seen, and its pass mark committed before its one run.
 - Don't quote the 72% / 0.55% odds in the script's header. They are wrong.
 

@@ -178,3 +178,21 @@ week's and last month's high or low, the Asia version on any market other than g
 
 The best-known published day-trading rule (S&P 500, "Beat the Market", 2024) is no way out either: an independent rebuild
 (github.com/EmilOhligs/Case-Study-Intraday-Momentum-Strategy) shows it has earned about nothing since it was published.
+
+## Repairing V11.0r, Dec 30 2026 (HistData spot gold, 2009-2025: a third price source)
+Fixes were chosen on Jan 20 - Dec 28 2026 and the pass mark was written down before the run. 1 micro, after fees, today's size.
+This feed has no volume, so the candle's range stood in for it. Its clock was checked: daily break and 8:30 jobs report line up.
+
+| 2009-2025 | Total | Deepest drop | Win | Years up |
+|---|---|---|---|---|
+| V11.0r | -$26,684 | $34,133 | 36.4% | 3 of 17 |
+| Sweeps off | -$27,090 | $34,876 | 36.5% | 5 of 17 |
+| Sweeps off, stop 6 ATR | +$10,076 (t 0.4) | $19,966 | 42.2% | 10 of 17 |
+| Same, trend strength 25 | +$4,283 (t 0.2) | $26,746 | 43.1% | 10 of 17 |
+| Asia settings (`ASIA`) | +$49,631 (t 2.7) | $9,769 | 38.3% | 15 of 17 |
+
+- No fix reached the mark (t of 1.65). `ASIA` was only a reference: it was designed on these same years, so this is no new proof.
+- 72 Asia mixes, picked on 2009-2017 and checked on 2018-2025: 94% stayed above zero, none reached t 1.65. The best pick
+  with 45% wins or more (stop 8 ATR, target 1.5R) fell from +$22,429 to +$1,634. A higher win rate did not last.
+- `ASIA` itself fell from +$28 a trade (2009-2017) to +$15 (2018-2025).
+- Retiring VWAP entries (the "Cleaned" script) did not help in 2026: +$961 against +$1,582 for V11.0r as it is.
