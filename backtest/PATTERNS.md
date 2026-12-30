@@ -214,3 +214,10 @@ This feed has no volume, so the candle's range stood in for it. Its clock was ch
 - Limits: 30 was chosen after seeing all these years, so the numbers are too kind. No unseen prices are left: only new days can prove it.
   About 43 trades a year, up to 10 losses in a row. The script's news guard was not part of the test. Not yet compiled in TradingView.
 - Oct 20 - Dec 28 2026: 6 trades, +$845 (Oct 22, Oct 27, Nov 4, Nov 18, Nov 27, Dec 24). It misses V11.0r's great November.
+
+**More trades for V14 (Dec 30 2026): nothing qualified.** Mark written first: on 2009-2017 the extra trades must average at least half
+of V14's own $57. All at trend strength 30. Extra trades and their average, 2009-2017 / 2018-2025 / 2026:
+pullbacks 205 at -$23 / 243 at +$37 / 31 at -$29; 7 PM to midnight 282 at +$25 / 311 at +$19 / 43 at -$19; London 3 to 6 AM 415 at +$1 /
+347 at +$10 / 29 at +$36; London to 9:30 AM 766 at -$1 / 625 at $0 / 58 at +$6; New York to 11:30 AM 480 at -$5 / 349 at +$1 / 38 at -$19; all of
+New York 786 at -$4 / 587 at -$4 / 71 at -$26. Mixed signals and Sunday evenings add no trades. The only dial is the trend strength itself:
+27 gives 39% more trades and 9% more profit on 2009-2025 with a 60% deeper drop.
