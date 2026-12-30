@@ -221,3 +221,24 @@ pullbacks 205 at -$23 / 243 at +$37 / 31 at -$29; 7 PM to midnight 282 at +$25 /
 347 at +$10 / 29 at +$36; London to 9:30 AM 766 at -$1 / 625 at $0 / 58 at +$6; New York to 11:30 AM 480 at -$5 / 349 at +$1 / 38 at -$19; all of
 New York 786 at -$4 / 587 at -$4 / 71 at -$26. Mixed signals and Sunday evenings add no trades. The only dial is the trend strength itself:
 27 gives 39% more trades and 9% more profit on 2009-2025 with a 60% deeper drop.
+
+## V15 (`pine/Gold_V15.pine`): V14 plus breaks of the 10-day high or low, Dec 30 2026
+The owner asked for many more trades with profit up and drawdown down. Second signal: the first 5-minute close of the day beyond the
+highest high / lowest low of the 10 trading days before, 6 PM to 3 PM, stop 40% of the average range of the last 20 days, V14's exits.
+One position at a time, 1 micro, out at 4:15 PM, done after 2 losses in a row.
+
+| | Trades | Total | Deepest drop | Win | t | Years up |
+|---|---|---|---|---|---|---|
+| V14 2009-2025 | 713 | +$35,433 | $3,839 | 42% | 3.0 | 13 of 17 |
+| **V15 2009-2025** | 1,723 | **+$64,269** | $6,111 | 46% | 3.4 | 14 of 17 |
+| V15 2018-2025 | 828 | +$25,564 | $5,688 | 45% | 2.0 | 7 of 8 |
+| V15 Jan 20 - Dec 28 2026 | 85 | +$11,878 (V14 +$12,326) | $1,277 | 51% | 2.4 | |
+
+- **It failed the mark written before the run** (drop not above V14's). Trades, profit and win rate are up, the drop is 59% deeper.
+- Neighbours 7, 8, 12, 15 days: +$61,065 to +$65,496. Stop 30% / 50% of a day: +$55,570 / +$58,945, weaker on 2018-2025 (t 1.4 / 1.5).
+- Costs matter more than for V14: with slippage three times as high +$37,916, on 2018-2025 only t 1.0.
+- Lucid 25K evals passed: 41, 56, 34, 38, 46 of 100 in the five stretches (V14 47, 63, 41, 47, 100). V14 is the better one for evals.
+- Limits: 2018-2025 was looked at in several rounds, so these numbers are too kind. Breaks of last week's and month's high or low
+  had failed a test that included oil; on gold they were positive. Spot prices have no contract rolls, MGC1! has: a roll can fake a break.
+- Failed on the way: 768 mixes of all signals with a bigger-move filter (best pick fell from +$48,013 to +$8,871, drop $14,092);
+  525 mixes of V14, breaks and evening entries (none keeps V14's drop); adding a second micro to winners (more profit, deeper drop).

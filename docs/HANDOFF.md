@@ -16,7 +16,12 @@ script or its alert), `backtest/PATTERNS.md` (test results in plain words), `bac
   by a screenshot). No trades are expected. Nothing was changed since Dec 21.
 - Inputs of the running alert: Account Start 2026-12-21 13:40 UTC, sync -119 / 598 / 598 / 7.
 
-## Newest: V14 (Dec 30)
+## Newest: V15 (Dec 30)
+`pine/Gold_V15.pine`: V14's midnight entries plus breaks of the 10-day high or low, about 104 trades a year, order messages off. More
+trades and profit than V14 but a deeper drop. Numbers and limits: last section of `backtest/PATTERNS.md`. The owner only wants to go
+forward from here: never suggest going back to V11.0r. Next: check its first TradingView result (Nov 1 - Dec 28 here: 13 trades, +$247).
+
+## Before it: V14 (Dec 30)
 `pine/Gold_V14.pine`, built at the owner's request; the eval is parked. V11.0r's code with two switches on top (rules, account rules),
 order messages off. Results and limits: last section of `backtest/PATTERNS.md`. Next: the owner loads it in TradingView, then compare new days.
 
