@@ -1,71 +1,42 @@
-# V12 live alert checklist (Lucid eval via CrossTrade -> Tradovate)
+# Live alert checklist: V11.0r Live (TradingView -> CrossTrade -> Tradovate, Lucid eval)
 
-Written Dec 14 2026 after the first live day. Every item below is a mistake that actually happened or could
-silently stop orders. Do the whole list every time the script, the settings or the account changes.
+Every line is a mistake that really happened in December 2026. Go through it whenever the script, a setting or the account
+changes. (The list for V12 is in the git history, before Dec 30.)
 
-## A. Before creating the alert (strategy settings -> Inputs)
+## Before creating the alert (strategy settings, Inputs)
+- [ ] Tradovate is flat and the chart has no open trade.
+- [ ] Group 13: Lucid Mode on, Current Phase = Evaluation.
+- [ ] Group 13, Account Start: the box is in **UTC** = New York + 5 hours (+ 4 from March 14 2027). The phone's time picker uses AM/PM:
+      21:20 is 9:20 PM. Pick a time that is already **in the past** and **after the last chart trade the real account did not
+      take**. Best: 21:20, which is 4:20 PM New York, right after the daily close-out. A start before such a trade makes the
+      script count money the account never made (Dec 21), a start in the future breaks the tracker (Dec 14).
+- [ ] Group 13, Sync: profit, highest end-of-day profit, best day and trading days, all from the Lucid dashboard.
+- [ ] Group 14: messages on, the key only (no "key=", no URL), the account name exactly as CrossTrade -> My Account -> Brokers shows it
+      (not the webhook URL), contract MGCG7 (MGCJ7 from late January), stop + target on, safety close on.
+- [ ] Tap Ok, then Save the chart, so the phone does not fall back to old settings.
+- Changing Account Start, a sync number or a rule reshapes the backtest on the chart. That is normal, nothing is broken.
 
-Group 13 (Lucid)
-- [ ] Lucid Mode ON, Current Phase = Evaluation (Funded after passing)
-- [ ] "Account Start In NEW YORK Time" text box (script from Dec 15 on): type `YYYY-MM-DD HH:MM`, 24h, New York,
-      e.g. `2026-12-14 17:00`. No UTC, no AM/PM. Pick a time IN THE PAST when the REAL account was flat, with no chart
-      trade after it that the real account missed (the trade list shows none). Easiest: just before you tap Create,
-      the last full 5 minutes (creating at 6:42 PM -> `2026-12-14 18:35`), or 17:00 if it is 6-7 PM and nothing traded.
-      A chart trade still open at that time is closed by the script with no alert, and the loss streak, cooldown and
-      trade count reset, so the chart does NOT need to be flat. Never a future time: a future start makes the tracker
-      start at the first live bar, which resets again if TradingView ever restarts the alert.
-- [ ] Sync numbers from the Lucid dashboard: real profit, highest end-of-day profit, best day, trading days done
-- [ ] Max risk % of room = 25, keep above floor = 150, daily profit cap = 620
+## The alert
+- [ ] Delete the old alert first. Two alerts mean double orders. An alert keeps the script and settings it was created with, so
+      **every change needs a new alert**.
+- [ ] Condition: the strategy, "Gold 24h Sessions MTF Zones + ... Live". Trigger: **Order fills and alert() function calls**.
+- [ ] Message, exactly: `{{strategy.order.alert_message}}`
+- [ ] Webhook URL on, with the CrossTrade webhook URL. This is the only place for that URL.
+- [ ] Expiration as late as possible. Name: Eval.
+- [ ] The alert list shows exactly one active alert.
 
-Group 14 (CrossTrade)
-- [ ] Write CrossTrade Alert Messages ON
-- [ ] Secret Key = the key only (no "key=", no URL)
-- [ ] Tradovate Account Name = the name exactly as CrossTrade -> My Account -> Brokers shows it (NOT the webhook URL)
-- [ ] Contract = MGCG7 (switch to MGCJ7 in late January)
-- [ ] Send Stop + Target ON, Safety Close Alerts ON
+## Proof that it works
+- [ ] Status notes reach CrossTrade at **9:20 AM and 4:30 PM** New York, but only if the alert was created a few minutes earlier.
+      Right is: since start = the real profit, room = Lucid balance minus floor, paused no.
+- "PARSE FAILED" next to a note is normal: notes are text, not orders.
+- "SKIP ... other filters" is normal too, the chart skips those signals as well. "floor-pause": the room is under the safety
+  buffer. "size-0" was the bug fixed on Dec 21 and must not come back.
+- [ ] First order: the entry with "command=FLATPLACE" says Delivery to Tradovate completed, and Tradovate shows a stop and a target.
 
-Group 16
-- [ ] Anchor ON (otherwise the alert's copy can size differently from the chart and skip trades)
-- [ ] Parity OFF, Ladder OFF
+## If the chart and the real account differ
+The alert goes on counting a trade the real account never had. Wait until it is closed, set Account Start after it, sync again
+from the dashboard, create a new alert, check the next note.
 
-Group 21
-- [ ] Sweep Extra Micros: Funded Phase Only ON
-
-- [ ] Tap Ok. The chart's status box shows floor and room matching the Lucid dashboard.
-
-## B. The alert
-
-- [ ] Old alerts for this strategy deleted (Alerts -> List). Two alerts = double orders.
-- [ ] Condition: the V12 strategy, then "Order fills and alert() function calls"
-- [ ] Message box contains exactly: {{strategy.order.alert_message}}
-- [ ] Webhook URL ON, set to the CrossTrade webhook URL (this is the only place the URL goes)
-- [ ] Expiration as far out as possible
-- [ ] Alerts -> List shows exactly one active alert
-
-Any change to inputs or the script after this point needs the alert deleted and created again.
-
-## C. Prove it works
-
-- [ ] Within 5 minutes of creating the alert, CrossTrade alert history shows "V12 STATUS (alert started)" with
-      the tracker start in NY time, since start = real profit, room = Lucid balance minus minimum balance,
-      paused no, anchor ON and "setup OK". Any "SETUP ERROR" in that note blocks all entries: fix the named input,
-      delete and recreate the alert. (Older scripts without this note: wait for the 9:20 AM note.)
-- [ ] Next status note (9:20 AM or 4:30 PM New York, in CrossTrade alert history) reads:
-      since start = real profit, room = Lucid balance minus minimum balance, paused no, anchor ON
-- [ ] Status / SKIP / BUY-SELL text notes show "NT8 / Parse failed": normal, they are not orders
-- [ ] First real order: the CrossTrade entry starting "command=FLATPLACE" shows
-      account = the account name (not a URL), destination = tradovate, Delivery to Tradovate completed
-- [ ] Tradovate shows the position with its stop and target attached
-- [ ] Every chart SELL NOW / BUY NOW has a matching FLATPLACE entry in CrossTrade at the same 5-minute bar
-
-## D. If the chart and the real account ever differ
-
-The alert's copy keeps believing in any trade the real account missed (profit, room and day cap go wrong).
-- [ ] Wait until that trade is closed (or past the 4:15 PM New York flatten)
-- [ ] Set Account Start to a time after it, sync numbers from the Lucid dashboard
-- [ ] Delete and recreate the alert; check the next status note
-
-## E. Secrets
-
-- [ ] Never screenshot or paste the key, the account name line or the webhook URL. Crop them.
-- [ ] If one was shown anywhere, regenerate it in CrossTrade, update group 14 / the alert webhook, recreate the alert.
+## Secrets
+Never screenshot or paste the key, the account name line or the webhook URL. If one was shown anywhere, make a new one in
+CrossTrade, enter it in group 14 or the alert, and create the alert again.
