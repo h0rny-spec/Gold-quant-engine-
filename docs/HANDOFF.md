@@ -16,7 +16,11 @@ script or its alert), `backtest/PATTERNS.md` (test results in plain words), `bac
   by a screenshot). No trades are expected. Nothing was changed since Dec 21.
 - Inputs of the running alert: Account Start 2026-12-21 13:40 UTC, sync -119 / 598 / 598 / 7.
 
-## Open decision (asked on Dec 27, no answer yet)
+## Newest: V14 (Dec 30)
+`pine/Gold_V14.pine`, built at the owner's request; the eval is parked. V11.0r's code with two switches on top (rules, account rules),
+order messages off. Results and limits: last section of `backtest/PATTERNS.md`. Next: the owner loads it in TradingView, then compare new days.
+
+## Open decision (parked by the owner on Dec 30)
 - **A. One last try with the Asia settings.** From these numbers it passes about 15 times in 100 (V11.0r with the buffer off: 8 to
   10). 3 of 4 tries are over within about two weeks. Only about 1 try in 20 ever pays out. Steps below.
 - **B. Stop.** Delete the alert, cancel CrossTrade and the paid TradingView plan. The Kalshi bot needs neither.

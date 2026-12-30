@@ -196,3 +196,21 @@ This feed has no volume, so the candle's range stood in for it. Its clock was ch
   with 45% wins or more (stop 8 ATR, target 1.5R) fell from +$22,429 to +$1,634. A higher win rate did not last.
 - `ASIA` itself fell from +$28 a trade (2009-2017) to +$15 (2018-2025).
 - Retiring VWAP entries (the "Cleaned" script) did not help in 2026: +$961 against +$1,582 for V11.0r as it is.
+
+## V14 (`pine/Gold_V14.pine`): the Asia version with a strong trend only, Dec 30 2026
+`useNY=0 useSweep=0 stopAtr=6 rr=50 adxAsia=30`. Same prices, fees and size as the table above.
+
+| | Trades | Total | Deepest drop | Win | t | Years up |
+|---|---|---|---|---|---|---|
+| V11.0r 2009-2025 | 7,700 | -$26,684 | $34,133 | 36% | -1.7 | 3 of 17 |
+| V14 2009-2017 | 363 | +$20,711 | $3,050 | 43% | 2.3 | 8 of 9 |
+| V14 2018-2025 | 348 | +$15,642 | $3,934 | 41% | 2.0 | 6 of 8 |
+| **V14 2009-2025** | 711 | **+$36,354** | **$3,934** | 42% | 3.1 | 14 of 17 |
+| V14 Jan 20 - Dec 28 2026 | 38 | +$11,985 | $668 | 63% | 3.5 | |
+
+- Neighbours, 2009-2025: trend strength 17 +$49,631 (drop $9,769), 27 +$39,602 ($6,284), 33 +$29,707 ($4,062), 36 +$23,186 ($6,469).
+- Slippage three times as high: +$23,749, 40% wins. Without the 10 best trades of 2009-2026: +$27,026 of +$48,339.
+- Lucid 25K evals passed within 6 months, 1 micro: 50, 57, 41 and 49 of 100 in the four stretches of 2009-2025 (V11.0r 33, 26, 29, 22).
+- Limits: 30 was chosen after seeing all these years, so the numbers are too kind. No unseen prices are left: only new days can prove it.
+  About 43 trades a year, up to 10 losses in a row. The script's news guard was not part of the test. Not yet compiled in TradingView.
+- Oct 20 - Dec 28 2026: 6 trades, +$845 (Oct 22, Oct 27, Nov 4, Nov 18, Nov 27, Dec 24). It misses V11.0r's great November.
