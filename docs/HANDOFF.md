@@ -1,11 +1,11 @@
-# Start here (Dec 30 2026)
+# Start here (Jan 2 2027)
 
 Read this first in a new chat. Open the others only when needed: `docs/LIVE_ALERT_CHECKLIST.md` (before any step on the live
 script or its alert), `backtest/PATTERNS.md` (test results in plain words), `backtest/README.md` (details, how to rerun),
 `docs/HISTORY.md` (older notes), `docs/V12_ARCHITECTURE.md` (V12, not in use).
 
-`main` is old (Dec 13). Everything is on `claude/happy-einstein-ysb7kf`, and a new working branch can fast-forward to it:
-`git fetch origin claude/happy-einstein-ysb7kf && git merge --ff-only FETCH_HEAD`. This repo is public.
+`main` is old (Dec 13). Everything is on `claude/epic-goodall-yxtshj`, and a new working branch can fast-forward to it:
+`git fetch origin claude/epic-goodall-yxtshj && git merge --ff-only FETCH_HEAD`. This repo is public.
 
 ## Where things stand
 - The owner runs `pine/Gold_V11_0r_Live.pine` on a TradingView MGC 5-minute chart. One alert ("Eval") sends its orders through
@@ -16,14 +16,20 @@ script or its alert), `backtest/PATTERNS.md` (test results in plain words), `bac
   by a screenshot). No trades are expected. Nothing was changed since Dec 21.
 - Inputs of the running alert: Account Start 2026-12-21 13:40 UTC, sync -119 / 598 / 598 / 7.
 
-## Newest: V15 (Dec 30)
-`pine/Gold_V15.pine`: V14's midnight entries plus breaks of the 10-day high or low, about 104 trades a year, order messages off. More
-trades and profit than V14 but a deeper drop. Numbers and limits: last section of `backtest/PATTERNS.md`. The owner only wants to go
-forward from here: never suggest going back to V11.0r. Next: check its first TradingView result (Nov 1 - Dec 28 here: 13 trades, +$247).
+## Newest: V16 (Jan 2)
+`pine/Gold_V16.pine`, order messages off. V14's midnight entries, 10-day breaks only on a strong candle (body at least 70%), and the
+pullback entry from the owner's nine videos (the weaker part, can be switched off). In testing about 98 trades a year, more profit
+and about a third less drop than V15. Sit-out rules, silver and the videos' method by itself failed. Numbers, what the videos teach and
+limits: last section of `backtest/PATTERNS.md`; tester: `backtest/v16.py`. The owner only wants to go forward from here: never suggest
+going back to V11.0r, and keeps sending new ideas to add. Next: check its first TradingView result (Nov 1 - Jan 1 here: 17 trades,
++$146: midnight +$765, breaks -$63, pullbacks -$556; without the pullback 12 trades, +$359).
+
+## Before it: V15 (Dec 30)
+`pine/Gold_V15.pine`: V14's midnight entries plus every break of the 10-day high or low (Nov 1 - Jan 1 here: 16 trades, +$208).
 
 ## Before it: V14 (Dec 30)
 `pine/Gold_V14.pine`, built at the owner's request; the eval is parked. V11.0r's code with two switches on top (rules, account rules),
-order messages off. Results and limits: last section of `backtest/PATTERNS.md`. Next: the owner loads it in TradingView, then compare new days.
+order messages off. Results and limits: its section in `backtest/PATTERNS.md`.
 
 ## Open decision (parked by the owner on Dec 30)
 - **A. One last try with the Asia settings.** From these numbers it passes about 15 times in 100 (V11.0r with the buffer off: 8 to

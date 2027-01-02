@@ -174,7 +174,8 @@ measured the month before (trend, volatility, last result) told which month woul
 ## Tested and failed, don't repeat
 V11.0r as it is, the OTE setup, V13 (busy candles), New York only, fading sweeps, hourly and 4-hour levels, breaks of the
 Asia, London or New York range, quick time exits, early break-even, small targets, the Monte Carlo entry filter, breaks of last
-week's and last month's high or low, the Asia version on any market other than gold.
+week's and last month's high or low, the Asia version on any market other than gold. Added Jan 2 2027: sitting out after
+losses or a drop (119 rules, three strategies), silver as confirmation, the one-minute sweep + SMT + inversion method (details: V16).
 
 The best-known published day-trading rule (S&P 500, "Beat the Market", 2024) is no way out either: an independent rebuild
 (github.com/EmilOhligs/Case-Study-Intraday-Momentum-Strategy) shows it has earned about nothing since it was published.
@@ -242,3 +243,50 @@ One position at a time, 1 micro, out at 4:15 PM, done after 2 losses in a row.
   had failed a test that included oil; on gold they were positive. Spot prices have no contract rolls, MGC1! has: a roll can fake a break.
 - Failed on the way: 768 mixes of all signals with a bigger-move filter (best pick fell from +$48,013 to +$8,871, drop $14,092);
   525 mixes of V14, breaks and evening entries (none keeps V14's drop); adding a second micro to winners (more profit, deeper drop).
+
+## V16 (`pine/Gold_V16.pine`): strong breaks only, plus the videos' pullback entry, Jan 2 2027
+The owner sent nine short videos and asked for one new strategy out of a sit-out rule (less drawdown), the videos' ideas and what
+held in V11.0r. All marks were written before each run. Rerun the table with `python backtest/v16.py`.
+
+**Clock repair first.** HistData's clock is an hour early since 2019 in the weeks when New York is on summer time and London is not
+(seen in the daily break, now repaired). The V14 and V15 tables above still have that error, corrected numbers are below. The
+"Repairing V11.0r" rounds were not rerun.
+
+| | Trades | Total | Deepest drop | Win | t | Years up |
+|---|---|---|---|---|---|---|
+| V14 2009-2025 | 713 | +$38,321 | $3,153 | 43% | 3.2 | 13 of 17 |
+| V15 2009-2025 | 1,725 | +$63,052 | $6,111 | 46% | 3.4 | 14 of 17 |
+| V16 without pullback 2009-2025 | 1,287 | +$69,334 | $4,545 | 46% | 4.2 | 15 of 17 |
+| **V16 2009-2025** | 1,621 | **+$76,235** | $4,139 | 44% | 4.3 | 17 of 17 |
+| V16 2018-2025 (V15: +$24,346, drop $5,374) | 796 | +$31,037 | $4,139 | 44% | 2.5 | 8 of 8 |
+| V16 Jan 20 2026 - Jan 1 2027 (V15: +$11,829, drop $1,277) | 87 | +$13,943 | $1,197 | 56% | 2.9 | |
+
+Average win $440, average loss $262, longest losing streak 11, median stop $277. With slippage three times as high +$51,574.
+Lucid 25K evals passed: 50, 53, 35, 49, 76 of 100 in the five stretches.
+
+**What the videos teach** (Nasdaq futures, 30-second chart; 13 trades: 7 wins of 1.9 to 3R, 2 full losses, 4 about even; picked
+clips, so no proof). Trade 9:33-10:10 AM and 2:15-2:35 PM New York. Have a side for the day. Wait until price has taken out a low or
+high (the 9:30 "Judas" move, the 8:30 news lows, equal lows) or come back into a 5- or 15-minute gap or order block, at 50-79% of the
+move (OTE). The S&P should not confirm the new low (SMT). Then a strong candle closes back through the last opposite gap (inversion):
+enter at that close, stop near the low (0.05-0.115% of price), target the next untouched highs 1.8-3R away (equal highs, London highs,
+midnight open), stop to entry after 1-1.5R, up to three tries on one idea.
+
+**What the tests say**
+- **The method by itself: fails.** 2,250 versions on Nasdaq with the S&P and 11,166 on gold with silver (five session windows),
+  one-minute candles: none made money after fees in both halves. Before fees about zero; on gold fees eat 0.2-0.3R of every trade.
+  Counting unclear candles as wins changes nothing. The same entries with V11.0r's hours and exits: the pick of 2009-2017 lost on
+  2018-2025.
+- **"Wait for a strong candle close": passes on gold.** Best of 135 video ideas on 2009-2017 and better than V15 on profit and drop in
+  2018-2025 and 2026. Breaks on a weak candle (body under 70%) average -$5 / -$24 / -$5, on a strong one +$66 / +$31 / +$34. It helps
+  for breaks of 3, 5, 7, 10, 15 and 20 days and beats 94% / 99% / 76% of random skips. Waiting for a later strong candle does not work.
+  Not confirmed elsewhere: 10-day breaks on silver slightly better, on Nasdaq and S&P the opposite.
+- **The pullback entry: the weaker part.** Found after all years had been seen. 506 trades, +$39 each; 78% of 432 neighbours are
+  positive in all three periods. Entering at a fixed time in the same hours and trend also earns a little, so hour and trend do most
+  of the work. It brings the number of trades back to V15's. Off: Signals = "Without the video pullback".
+- **Sitting out: fails** on V15 and on V16. 119 rules (after 2-6 losses, after a drop, week and month limits, below its own average):
+  every top pick of 2009-2017 made 2018-2025 worse. After losses the next trade wins as often as ever, so it skips good trades.
+- **Silver as confirmation: fails.** 160 versions, 4 better in all three periods, luck alone gives 4.
+
+**Limits.** 2009-2025 has been searched in many rounds, so these numbers are too kind. On a second 2026 feed (HistData, Jan 20 - Nov 13)
+V16 made +$9,349 and V15 +$11,174 (first feed +$13,501 and +$11,519): strong breaks beat weak ones on both, the pullback earned
+nothing on the second. From Nov 1 to Jan 1 the pullbacks lost $556 (6 trades). Nothing here is a promise; new days decide.
